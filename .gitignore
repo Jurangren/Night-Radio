@@ -1,0 +1,16 @@
+node_modules/
+.env
+.ncm_cookie
+*.db
+cache/
+data/
+logs/
+*.log
+.DS_Store
+shots/
+desktop/dist/
+desktop/.build/
+desktop/.build-cache/
+desktop/AppIcon.icns
+desktop/icon-1024.png
+runtime.json

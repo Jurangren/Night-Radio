@@ -1,0 +1,26 @@
+services:
+  tim-radio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tim-radio:latest
+    container_name: tim-radio
+    restart: always
+    ports:
+      - "3002:3002"   # Web/PWA + API + WebSocket
+      - "3001:3001"   # NeteaseCloudMusicApi proxy (also /qr-login for NetEase scan)
+    env_file:
+      - .env
+    volumes:
+      # Persisted state: SQLite DB, NetEase login cookie, TTS cache, logs.
+      - ./tim.db:/app/tim.db
+      - ./.ncm_cookie:/app/.ncm_cookie
+      - ./cache:/app/cache
+      - ./logs:/app/logs
+      # User taste/routines are editable from the host.
+      - ./user:/app/user
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
