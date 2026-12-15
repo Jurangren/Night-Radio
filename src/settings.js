@@ -22,6 +22,8 @@ const DEFAULTS = {
   ttsInstructions: '',
   // 电台
   autoFillMin: 4,
+  autoFill: true,   // 队列快空时自动补货
+  speak: true,      // DJ 播报前是否用 TTS 念出来
 };
 
 // 前端只允许改这些

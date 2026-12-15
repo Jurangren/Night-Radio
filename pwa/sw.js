@@ -1,5 +1,5 @@
-const CACHE = 'tender-night-radio-v4';
-const SHELL = ['/', '/index.html', '/style.css?v=11', '/app.js?v=11', '/manifest.json'];
+const CACHE = 'tender-night-radio-v5';
+const SHELL = ['/', '/index.html', '/style.css?v=12', '/app.js?v=12', '/manifest.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -19,12 +19,12 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   e.respondWith(
-    caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+    fetch(e.request).then(res => {
       if (res.ok && url.origin === location.origin) {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(e.request, copy));
       }
       return res;
-    }).catch(() => caches.match('/index.html')))
+    }).catch(() => caches.match(e.request).then(hit => hit || caches.match('/index.html')))
   );
 });

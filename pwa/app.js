@@ -26,6 +26,7 @@ const ls = {
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     ...opts,
     body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
@@ -38,24 +39,37 @@ async function api(path, opts = {}) {
 
 const S = {
   connected: false,      // 是否连着直播流
-  state: null,           // /api/radio/now
-  queued: [],            // 即将播放
+  state: null,           // /api/radio/now 快照
+  stateAt: 0,            // 收到快照时的本地时间（用于插值进度）
+  queued: [],            // 即将播放（st.queue 的副本）
   history: [],           // 刚播过
   covers: new Map(),
   coverPending: new Set(),
+  coverMiss: new Map(),  // id -> 失败时间（60s 内不重复请求）
   volume: clamp(ls.get('vol', 0.62), 0, 1),
   qtab: 'queue',
   qfilter: '',
   tab: ls.get('tab', 'queue'),
   messages: [],
+  chatBusy: false,
   lyric: [],
   lyricAt: -1,
   lyricFor: '',
-  lib: { offset: 0, query: '', total: 0, songs: [], loading: false, on: false },
+  lyricLoadingFor: '',
+  lyricRetryId: '',
+  lyricRetryAt: 0,
+  lib: { offset: 0, query: '', total: 0, songs: [], loading: false, on: false, seq: 0, loaded: false },
+  log: { hist: [], msgs: [] },
   stats: null,
   settings: null,
   drawOpen: false,
   page: null,
+  speak: true,
+  auto: true,
+  lastTrackId: '',
+  mediaFor: '',
+  queueSig: '',
+  running: false,
 };
 
 const audio = new Audio();
@@ -65,11 +79,26 @@ audio.volume = S.volume;
 /* ================= 流连接 ================= */
 let streamRetry = null;
 
+function startAudio() {
+  clearTimeout(streamRetry);
+  audio.src = '/api/radio/stream?t=' + Date.now();
+  const p = audio.play();
+  if (p && p.catch) p.catch(err => {
+    if (!S.connected) return;
+    if (err && err.name === 'NotAllowedError') {
+      // 浏览器自动播放策略：恢复成“未连接”，让用户再点一次
+      S.connected = false;
+      renderConnection();
+      setOrder();
+      toast('浏览器阻止了播放，请再点一次播放键');
+    }
+  });
+}
+
 function connectStream() {
   if (S.connected) return;
   S.connected = true;
-  audio.src = '/api/radio/stream?t=' + Date.now();
-  audio.play().catch(() => { /* 浏览器策略：下次点击再试 */ });
+  startAudio();
   renderConnection();
   setOrder();
 }
@@ -98,10 +127,22 @@ function paintCover(item, imgSel, fallbackSel, boxSel) {
   const url = coverUrl(item);
   const img = $(imgSel), box = boxSel ? $(boxSel) : null, fb = fallbackSel ? $(fallbackSel) : null;
   if (img) {
-    if (url) { img.src = url; img.style.display = ''; } else { img.removeAttribute('src'); img.style.display = 'none'; }
+    if (url) { if (img.getAttribute('src') !== url) img.src = url; img.style.display = ''; }
+    else { img.removeAttribute('src'); img.style.display = 'none'; }
   }
   if (box) box.classList.toggle('no-art', !url);
   if (fb) fb.style.display = url ? 'none' : '';
+}
+
+// 服务端快照 + 本地时间插值：进度条/歌词在两次轮询之间也能平滑推进
+function currentPosition() {
+  const st = S.state || {};
+  if (st.status !== 'playing' && st.status !== 'talk') return 0;
+  const base = Number(st.position) || 0;
+  const dur = Number(st.duration) || 0;
+  const elapsed = Math.max(0, (Date.now() - (S.stateAt || Date.now())) / 1000);
+  const pos = base + elapsed;
+  return dur ? Math.min(pos, dur) : pos;
 }
 
 function renderNow() {
@@ -120,12 +161,12 @@ function renderNow() {
   paintCover(isTalk ? null : track, '#cover', '#coverFallback', '#coverBtn');
   const halo = $('#haloArt');
   const hurl = isTalk ? '' : coverUrl(track);
-  if (hurl) halo.src = hurl; else halo.removeAttribute('src');
+  if (hurl) { if (halo.getAttribute('src') !== hurl) halo.src = hurl; } else halo.removeAttribute('src');
 
   document.title = track ? `${track.name} · ${track.artist} — Tender Night Radio` : 'Tender Night Radio · 私人电台';
 
-  // 进度（服务端给出 position / duration）
-  const pos = Number(st.position) || 0;
+  // 进度（服务端给出 position / duration，本地插值）
+  const pos = currentPosition();
   const dur = Number(st.duration) || 0;
   const ratio = dur ? clamp(pos / dur, 0, 1) : 0;
   const seek = $('#seek');
@@ -142,8 +183,10 @@ function renderNow() {
   $('#stage').dataset.playing = String(S.connected && st.status === 'playing');
   renderConnection();
   renderLyricsFor(track);
-  updateMediaSession(track);
+  if (track && String(track.id) !== S.mediaFor) { S.mediaFor = String(track.id); updateMediaSession(track); }
   renderQueue();
+  // 当前曲目 / 队列歌曲缺封面时补拉
+  ensureCovers([ ...(track ? [track] : []), ...S.queued ], () => renderNow());
 }
 
 function renderConnection() {
@@ -158,15 +201,13 @@ function renderConnection() {
 
 function setOrder() {
   const st = S.state || {};
-  const total = (S.queued.length || 0) + 1;
   const el = $('#order');
-  if (!S.connected) {
-    el.innerHTML = '未连接 · 按中间的按钮收听直播';
-    return;
-  }
+  if (!el) return;
+  if (!S.connected) { el.innerHTML = '未连接 · 按中间的按钮收听直播'; return; }
+  if (!st.status || st.status === 'idle') { el.innerHTML = '直播准备中 · 稍等片刻'; return; }
   if (st.status === 'talk') { el.innerHTML = '<b>DJ</b> 正在说话 · 之后进入下一首'; return; }
-  const idx = 1;
-  el.innerHTML = `顺序播出 · <b>${idx}</b> / ${total || 1} · 服务端自主播放`;
+  const total = (S.queued.length || 0) + 1;
+  el.innerHTML = `顺序播出 · <b>1</b> / ${total} · 服务端自主播放`;
 }
 
 /* ================= 队列 / 最近播出 ================= */
@@ -186,41 +227,56 @@ function renderQueue() {
   const list = $('#qList');
   if (!list) return;
   const isHist = S.qtab === 'history';
-  const source = isHist ? S.history : [ ...(st.track ? [st.track] : []), ...S.queue ];
+  const queue = Array.isArray(S.queued) ? S.queued : [];
+  const source = isHist ? S.history : [ ...(st.track ? [st.track] : []), ...queue ];
   const q = S.qfilter.trim().toLowerCase();
   const rows = source
     .map((item, i) => ({ item, i }))
     .filter(({ item }) => !q || `${item.name} ${item.artist}`.toLowerCase().includes(q));
 
-  // 用 queue 里的顺序编号（第一首是当前在播）
-  list.innerHTML = rows.length
-    ? rows.map(({ item, i }) => rowHtml(item, i, {
-        selected: !isHist && i === 0,
-        num: isHist ? null : i + 1,
-      })).join('')
-    : `<li class="q-empty">${isHist ? '还没有播出记录' : '队列是空的，等一下会让 DJ 补歌'}</li>`;
+  // 内容签名没变就不重写 DOM（否则每秒轮询会打断滚动与点击）
+  const sig = (isHist ? 'h|' : 'q|') + q + '|' + rows.map(({ item, i }) =>
+    [item.id, item.name, item.artist, coverUrl(item), i === 0 && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
+  ).join('|');
+  if (sig !== S.queueSig) {
+    S.queueSig = sig;
+    const scrollTop = list.scrollTop;
+    list.innerHTML = rows.length
+      ? rows.map(({ item, i }) => rowHtml(item, i, {
+          selected: !isHist && i === 0,
+          num: isHist ? null : i + 1,
+        })).join('')
+      : `<li class="q-empty">${isHist ? '还没有播出记录' : '队列是空的，等一下会让 DJ 补歌'}</li>`;
+    list.scrollTop = scrollTop;
+  }
 
-  $('#qCount').textContent = (st.queue ? st.queue.length : 0) + (st.track ? 1 : 0);
-  $('#hCount').textContent = S.history.length;
+  $('#qCount').textContent = String(queue.length + (st.track ? 1 : 0));
+  $('#hCount').textContent = String(S.history.length);
   setOrder();
-  ensureCovers(list);
+  ensureCovers(source, () => renderQueue());
 }
 
-function ensureCovers(root) {
-  const ids = [...new Set($$('img[src=""], .q-thumb', root || document)
-    .map(el => el.closest('[data-qid]')?.dataset.qid)
-    .filter(Boolean))]
-    .filter(id => id && !S.covers.has(id) && !S.coverPending.has(id)).slice(0, 60);
+function ensureCovers(items, rerender) {
+  const ids = [...new Set((items || [])
+    .filter(it => it && it.id && !coverUrl(it) && !S.covers.has(String(it.id)) && !S.coverPending.has(String(it.id)))
+    .filter(it => !(S.coverMiss.get(String(it.id)) > Date.now() - 60000))
+    .map(it => String(it.id)))]
+    .slice(0, 60);
   if (!ids.length) return;
   ids.forEach(id => S.coverPending.add(id));
   api(`/api/covers?ids=${encodeURIComponent(ids.join(','))}`)
     .then(data => {
-      for (const [id, meta] of Object.entries(data || {})) if (meta) S.covers.set(String(id), meta);
+      for (const [id, meta] of Object.entries(data || {})) {
+        if (meta && meta.cover) S.covers.set(String(id), meta);
+        else S.coverMiss.set(String(id), Date.now());
+      }
+      // 接口返回了但不包含的 id 也记一次失败，避免反复查询
+      for (const id of ids) if (!data || !data[id]) S.coverMiss.set(id, Date.now());
     })
-    .catch(() => {})
+    .catch(() => { ids.forEach(id => S.coverMiss.set(id, Date.now())); })
     .finally(() => {
       ids.forEach(id => S.coverPending.delete(id));
-      renderQueue(); renderNow();
+      if (typeof rerender === 'function') rerender();
     });
 }
 
@@ -239,21 +295,31 @@ function parseLrc(text) {
   return out.sort((a, b) => a.t - b.t);
 }
 
-let lyricLoadingFor = '';
 function renderLyricsFor(track) {
-  if (!track) { S.lyric = []; renderLyrics(); return; }
-  if (lyricLoadingFor === track.id) return;
-  lyricLoadingFor = track.id;
+  if (!track) { S.lyric = []; S.lyricFor = ''; S.lyricAt = -1; renderLyrics(); return; }
+  const id = String(track.id);
+  if (S.lyricFor === id || S.lyricLoadingFor === id) return;
+  if (S.lyricRetryId === id && Date.now() < S.lyricRetryAt) return;
+  S.lyricLoadingFor = id;
   S.lyric = [];
   S.lyricAt = -1;
   renderLyrics('正在载入歌词…');
-  api(`/api/lyrics/${encodeURIComponent(track.id)}`)
+  api(`/api/lyrics/${encodeURIComponent(id)}`)
     .then(d => {
-      if (track.id !== lyricLoadingFor) return;
+      if (S.state?.track && String(S.state.track.id) !== id) return;   // 已经换歌了
+      S.lyricFor = id;
+      S.lyricLoadingFor = '';
       S.lyric = parseLrc(d.lyric);
       renderLyrics();
+      syncLyrics();
     })
-    .catch(() => { if (track.id === lyricLoadingFor) renderLyrics('歌词加载失败'); });
+    .catch(() => {
+      if (S.lyricLoadingFor !== id) return;
+      S.lyricLoadingFor = '';
+      S.lyricRetryId = id;
+      S.lyricRetryAt = Date.now() + 30000;
+      renderLyrics('歌词加载失败');
+    });
 }
 
 function renderLyrics(emptyText) {
@@ -264,12 +330,13 @@ function renderLyrics(emptyText) {
     return;
   }
   pane.innerHTML = S.lyric.map((l, i) => `<button type="button" data-lt="${l.t}">${esc(l.text)}</button>`).join('');
+  S.lyricAt = -1;
 }
 
 function syncLyrics() {
   if (S.tab !== 'lyrics' || !S.lyric.length) return;
   const st = S.state || {};
-  const t = st.status === 'playing' ? (Number(st.position) || 0) : -1;
+  const t = st.status === 'playing' ? currentPosition() : -1;
   let idx = -1;
   for (let i = 0; i < S.lyric.length; i++) if (t >= S.lyric[i].t - 0.4) idx = i;
   if (idx === S.lyricAt) return;
@@ -291,54 +358,81 @@ function syncLyrics() {
 function renderDj() {
   const box = $('#djLog');
   if (!box) return;
-  box.innerHTML = S.messages.length
-    ? S.messages.map(m => `<div class="bubble ${m.role === 'user' ? 'me' : ''}">
-        <small>${m.role === 'user' ? '你' : 'DJ'}</small>${esc(m.content || '')}</div>`).join('')
-    : `<div class="bubble"><small>DJ</small>${esc((S.state?.say) || '电台已就绪。想听什么就说，我把它排进下一轮。')}</div>`;
+  const parts = S.messages.map(m => `<div class="bubble ${m.role === 'user' ? 'me' : ''}">
+      <small>${m.role === 'user' ? '你' : 'DJ'}</small>${esc(m.content || '')}</div>`);
+  if (!S.messages.length) {
+    parts.push(`<div class="bubble"><small>DJ</small>${esc((S.state?.say) || '电台已就绪。想听什么就说，我把它排进下一轮。')}</div>`);
+  }
+  if (S.chatBusy) parts.push(`<div class="bubble typing"><small>DJ</small>正在想…</div>`);
+  box.innerHTML = parts.join('');
   box.scrollTop = box.scrollHeight;
 }
 
-let chatBusy = false;
 async function sendChat(text) {
   text = String(text || '').trim();
-  if (!text || chatBusy) return;
-  chatBusy = true;
-  $('#askInput').value = '';
+  if (!text || S.chatBusy) return;
+  S.chatBusy = true;
+  const input = $('#askInput');
+  if (input) input.value = '';
   S.messages.push({ role: 'user', content: text });
   renderDj();
   try {
     const data = await api('/api/chat', { method: 'POST', body: { message: text } });
+    const items = Array.isArray(data.items) ? data.items : [];
     if (data.say) S.messages.push({ role: 'assistant', content: data.say });
-    renderDj();
-    if ((data.items || []).length) {
-      toast(`已排入 ${data.items.length} 首`);
-      refreshState();
-    }
+    else if (items.length) S.messages.push({ role: 'assistant', content: `已经把 ${items.length} 首排进下一轮了。` });
+    if (items.length) toast(`已排入 ${items.length} 首`);
+    await refreshState();
   } catch (e) {
     S.messages.push({ role: 'assistant', content: `我没听清：${e.message}` });
-    renderDj();
   } finally {
-    chatBusy = false;
+    S.chatBusy = false;
+    renderDj();
   }
 }
 
-/* ================= 时间 / 状态轮询 ================= */
-let pollTimer = null;
-async function refreshState() {
+async function loadMessages() {
   try {
-    const st = await api('/api/radio/now');
-    S.state = st;
-    S.queued = st.queue || [];
-    renderNow();
-    renderDjOnce();
-  } catch { /* 服务端暂时不可达 */ }
+    const rows = await api('/api/messages?limit=40');
+    if (Array.isArray(rows) && rows.length) {
+      S.messages = rows.map(r => ({ role: r.role, content: r.content }));
+    }
+  } catch {}
 }
 
-let djSeeded = false;
-function renderDjOnce() {
-  if (djSeeded) return;
-  djSeeded = true;
-  renderDj();
+/* ================= 时间 / 状态同步 ================= */
+let pollBusy = false;
+
+function applyState(st) {
+  if (!st || typeof st !== 'object') return;
+  const t = Number(st.serverTime) || 0;
+  // 单调守卫：轮询响应与 WS 推送可能乱序到达，旧快照不允许覆盖新快照
+  if (S.state && Number(S.state.serverTime) && t && t < Number(S.state.serverTime)) return;
+  S.state = st;
+  S.stateAt = Date.now();
+  S.queued = Array.isArray(st.queue) ? st.queue : [];
+  const trackId = st.status === 'playing' && st.track ? String(st.track.id) : '';
+  if (trackId && trackId !== S.lastTrackId) {
+    S.lastTrackId = trackId;
+    scheduleHistoryReload();
+  }
+  renderNow();
+}
+
+let histTimer = null;
+function scheduleHistoryReload() {
+  clearTimeout(histTimer);
+  histTimer = setTimeout(() => loadHistory(), 1200);
+}
+
+async function refreshState() {
+  if (pollBusy) return;
+  pollBusy = true;
+  try {
+    const st = await api('/api/radio/now');
+    applyState(st);
+  } catch { /* 服务端暂时不可达 */ }
+  finally { pollBusy = false; }
 }
 
 async function loadHistory() {
@@ -354,79 +448,109 @@ async function loadHistory() {
 
 /* ================= 视图切换 ================= */
 function setTab(tab) {
+  if (tab !== 'queue' && tab !== 'lyrics' && tab !== 'dj') tab = 'queue';
   S.tab = tab;
   ls.set('tab', tab);
   $$('.tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
-  $('#paneQueue').hidden = tab !== 'queue';
-  $('#paneLyrics').hidden = tab !== 'lyrics';
-  $('#paneDj').hidden = tab !== 'dj';
-  if (tab === 'lyrics') syncLyrics();
+  const show = { queue: 'paneQueue', lyrics: 'paneLyrics', dj: 'paneDj' };
+  for (const [key, id] of Object.entries(show)) { const el = $('#' + id); if (el) el.hidden = key !== tab; }
+  if (tab === 'lyrics') {
+    const tr = S.state?.track;
+    if (tr) renderLyricsFor(tr);
+    syncLyrics();
+  }
+  if (tab === 'dj') renderDj();
   const ic = $('#viewToggleIcon use');
   if (ic) ic.setAttribute('href', tab === 'queue' ? '#i-mic' : tab === 'lyrics' ? '#i-sparkles' : '#i-list-music');
 }
 
-function openPage(page) {
+function openPage(page, fromHash = false) {
+  if (page && !['library', 'log', 'settings'].includes(page)) page = null;
+  page = page || null;
   S.page = page;
   for (const p of ['Library', 'Log', 'Settings']) {
-    $(`#page${p}`).hidden = page !== p.toLowerCase();
+    const el = $(`#page${p}`);
+    if (el) el.hidden = page !== p.toLowerCase();
   }
   $('#stage').style.display = page ? 'none' : '';
-  if (page === 'library' && !S.lib.on) { S.lib.on = true; loadLibrary(true); }
+  if (!fromHash) {
+    const h = page ? '#/' + page : '#/';
+    if (location.hash !== h) { try { history.replaceState(null, '', h); } catch { location.hash = h; } }
+  }
+  if (page === 'library') { if (!S.lib.on) { S.lib.on = true; loadLibrary(true); } }
   if (page === 'log') loadLog();
   if (page === 'settings') loadSettings();
   closeDrawer();
 }
 
-function closeDrawer() { S.drawOpen = false; $('#drawer').hidden = true; }
+function closeDrawer() { S.drawOpen = false; const el = $('#drawer'); if (el) el.hidden = true; }
 
 /* ================= 曲库 ================= */
 async function loadLibrary(reset) {
-  if (S.lib.loading) return;
+  if (reset) { S.lib.offset = 0; S.lib.songs = []; S.lib.total = 0; S.lib.loaded = false; }
+  else if (S.lib.loading) return;
+  const seq = ++S.lib.seq;           // 新请求总是覆盖旧请求（搜索时不会被慢请求卡住）
   S.lib.loading = true;
-  if (reset) { S.lib.offset = 0; S.lib.songs = []; S.lib.total = 0; }
+  if (reset) renderLibrary(true);
   try {
     const q = S.lib.query;
     const data = await api(`/api/library?limit=40&offset=${S.lib.offset}${q ? `&keyword=${encodeURIComponent(q)}` : ''}`);
-    const seen = new Set(S.lib.songs.map(s => s.id));
+    if (seq !== S.lib.seq) return;
+    const seen = new Set(S.lib.songs.map(s => String(s.id)));
     for (const r of (data.songs || [])) {
       const id = String(r.song_id);
       if (seen.has(id)) continue;
+      seen.add(id);
       S.lib.songs.push({ id, name: r.song_name, artist: r.artist, album: r.album || '', duration: r.duration || 0, cover: '' });
     }
-    S.lib.total = data.total || S.lib.songs.length;
+    S.lib.total = Number(data.total) || S.lib.songs.length;
     S.lib.offset += (data.songs || []).length;
+    S.lib.loaded = true;
     renderLibrary();
   } catch (e) {
-    toast(`曲库读取失败：${e.message}`);
+    if (seq === S.lib.seq) toast(`曲库读取失败：${e.message}`);
   } finally {
-    S.lib.loading = false;
+    if (seq === S.lib.seq) S.lib.loading = false;
+    if (reset) renderLibrary();
   }
 }
 
-function renderLibrary() {
+function renderLibrary(loading = false) {
   const list = $('#libList');
   if (!list) return;
   list.innerHTML = S.lib.songs.map((s, i) => rowHtml(s, i, { num: i + 1 })).join('');
-  $('#libEmpty').hidden = S.lib.songs.length > 0;
-  $('#libMeta').textContent = `已加载 ${S.lib.songs.length} / ${S.lib.total}`;
+  $('#libEmpty').hidden = !(S.lib.loaded && !S.lib.songs.length && !S.lib.loading);
+  $('#libEmpty').textContent = loading ? '正在载入…' : '没有找到，换个关键词试试。';
+  $('#libMeta').textContent = S.lib.loading
+    ? '加载中…'
+    : `已加载 ${S.lib.songs.length} / ${S.lib.total}`;
   $('#libMore').style.display = S.lib.songs.length >= S.lib.total ? 'none' : '';
-  ensureCovers(list);
+  ensureCovers(S.lib.songs, () => renderLibrary());
 }
 
 /* ================= 记录 ================= */
+function renderLog() {
+  const list = $('#logList');
+  const chat = $('#chatLog');
+  if (!list || !chat) return;
+  list.innerHTML = (S.log.hist || []).map(r => rowHtml({
+    id: String(r.song_id), name: r.song_name, artist: r.artist,
+  }, 0)).join('') || `<li class="q-empty">还没有播出记录</li>`;
+  chat.innerHTML = (S.log.msgs || []).map(m => `<div class="bubble ${m.role === 'user' ? 'me' : ''}">
+    <small>${m.role === 'user' ? '你' : 'DJ'}</small>${esc(m.content || '')}</div>`).join('')
+    || '<div class="q-empty">还没有说过话</div>';
+  ensureCovers((S.log.hist || []).map(r => ({ id: String(r.song_id) })), () => renderLog());
+}
+
 async function loadLog() {
   try {
     const [hist, msgs] = await Promise.all([
       api('/api/history?limit=80').catch(() => []),
       api('/api/messages?limit=60').catch(() => []),
     ]);
-    $('#logList').innerHTML = (hist || []).map(r => rowHtml({
-      id: String(r.song_id), name: r.song_name, artist: r.artist,
-    })).join('') || `<li class="q-empty">还没有播出记录</li>`;
-    $('#chatLog').innerHTML = (msgs || []).map(m => `<div class="bubble ${m.role === 'user' ? 'me' : ''}">
-      <small>${m.role === 'user' ? '你' : 'DJ'}</small>${esc(m.content || '')}</div>`).join('')
-      || '<div class="q-empty">还没有说过话</div>';
-    ensureCovers($('#logList'));
+    S.log.hist = Array.isArray(hist) ? hist : [];
+    S.log.msgs = Array.isArray(msgs) ? msgs : [];
+    renderLog();
   } catch (e) { toast(`记录读取失败：${e.message}`); }
 }
 
@@ -447,6 +571,7 @@ async function loadSettings() {
     const eff = data.effective || {};
     const saved = data.saved || {};
     const set = (id, v) => { const el = $(id); if (el) el.value = v ?? ''; };
+    const check = (id, v) => { const el = $(id); if (el) el.checked = !!v; };
     const qsel = $('#setQuality');
     if (qsel) {
       qsel.innerHTML = QUALITY.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
@@ -464,10 +589,15 @@ async function loadSettings() {
     set('#setTtsInstr', saved.ttsInstructions || eff.ttsInstructions || '');
     set('#setTtsKey', '');
     $('#setTtsKey').placeholder = eff.ttsApiKey ? `当前 ${eff.ttsApiKey}（留空不改）` : '留空则用 .env';
-    set('#setTtsKey', '');
     set('#setFillMin', saved.autoFillMin || eff.autoFillMin || 4);
-    set('#setSpeak', S.speak);
-    set('#setAuto', S.auto);
+    // 开关以服务端为准（真正生效的是服务端设置，不只是本机 localStorage）
+    S.speak = eff.speak !== false;
+    S.auto = eff.autoFill !== false;
+    check('#setSpeak', S.speak);
+    check('#setAuto', S.auto);
+    check('#autoSwitch', S.auto);
+    const minEl = $('#autoMin');
+    if (minEl) minEl.textContent = String(eff.autoFillMin || 4);
     set('#setVol', Math.round(S.volume * 100));
     $('#setVolVal').textContent = Math.round(S.volume * 100);
     if (S.stats) {
@@ -475,8 +605,21 @@ async function loadSettings() {
       $('#setPlays').textContent = Number(S.stats.plays || 0).toLocaleString('en-US');
     }
     const link = $('#loginLink');
-    if (link) link.href = `${location.protocol}//${location.hostname}:3001/qr-login`;
+    if (link) {
+      try {
+        const u = new URL(eff.ncmBaseUrl || `${location.protocol}//${location.hostname}:3001`);
+        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') u.hostname = location.hostname;
+        link.href = `${u.origin}/qr-login`;
+      } catch { link.href = `${location.protocol}//${location.hostname}:3001/qr-login`; }
+    }
   } catch (e) { toast(`设置读取失败：${e.message}`); }
+}
+
+async function saveSettingPatch(patch, okMsg) {
+  const data = await api('/api/settings', { method: 'POST', body: patch });
+  S.settings = data;
+  if (okMsg) toast(okMsg);
+  return data;
 }
 
 async function saveSettings() {
@@ -491,6 +634,8 @@ async function saveSettings() {
     ttsSpeed: $('#setTtsSpeed')?.value || '',
     ttsInstructions: $('#setTtsInstr')?.value || '',
     autoFillMin: $('#setFillMin')?.value || '',
+    speak: !!$('#setSpeak')?.checked,
+    autoFill: !!$('#setAuto')?.checked,
   };
   // 只把有输入的 key 覆盖进去（留空 = 不改 / 用 .env）
   const ck = $('#setChatKey')?.value?.trim();
@@ -499,8 +644,7 @@ async function saveSettings() {
   if (tk) patch.ttsApiKey = tk;
 
   try {
-    const data = await api('/api/settings', { method: 'POST', body: patch });
-    S.settings = data;
+    await saveSettingPatch(patch);
     toast('设置已保存，立即生效');
     if (ck) $('#setChatKey').value = '';
     if (tk) $('#setTtsKey').value = '';
@@ -551,6 +695,7 @@ function updateMediaSession(track) {
 let toastTimer;
 function toast(msg, ms = 2400) {
   const el = $('#toast');
+  if (!el) return;
   el.textContent = msg;
   el.classList.add('on');
   clearTimeout(toastTimer);
@@ -560,7 +705,7 @@ function toast(msg, ms = 2400) {
 /* ================= 事件绑定 ================= */
 function bind() {
   // 连接 / 断开直播
-  $('#play').addEventListener('click', () => { S.speakReady = true; toggleStream(); });
+  $('#play').addEventListener('click', () => toggleStream());
   $('#coverBtn').addEventListener('click', () => setTab(S.tab === 'queue' ? 'lyrics' : 'queue'));
 
   // 页签
@@ -595,13 +740,24 @@ function bind() {
 
   // 再排一批 / 自动续播
   $('#moreBtn').addEventListener('click', async () => {
-    try { await api('/api/recommend', { method: 'POST', body: {} }); toast('已让 DJ 补了一批'); refreshState(); }
-    catch (e) { toast(`补歌失败：${e.message}`); }
+    try {
+      const data = await api('/api/recommend', { method: 'POST', body: {} });
+      toast((data.items || []).length ? `已让 DJ 补了 ${data.items.length} 首` : '已让 DJ 补了一批');
+      refreshState();
+    } catch (e) { toast(`补歌失败：${e.message}`); }
   });
-  $('#autoSwitch').addEventListener('change', (e) => {
-    S.auto = e.target.checked;
-    ls.set('auto', S.auto);
-    const sp = $('#setAuto'); if (sp) sp.checked = S.auto;
+  $('#autoSwitch').addEventListener('change', async (e) => {
+    const v = e.target.checked;
+    const prev = S.auto;
+    S.auto = v;
+    try {
+      await saveSettingPatch({ autoFill: v }, v ? '自动续播已开启' : '自动续播已关闭');
+      const sp = $('#setAuto'); if (sp) sp.checked = v;
+      loadSettings();
+    } catch (err) {
+      S.auto = prev; e.target.checked = prev;
+      toast(`保存失败：${err.message}`);
+    }
   });
 
   // 音量
@@ -633,8 +789,11 @@ function bind() {
   $('#drawerTune').addEventListener('click', async () => {
     closeDrawer();
     toast('正在重新调频…');
-    try { await api('/api/recommend', { method: 'POST', body: {} }); refreshState(); }
-    catch (e) { toast(`失败：${e.message}`); }
+    try {
+      const data = await api('/api/recommend', { method: 'POST', body: {} });
+      if ((data.items || []).length) toast(`已排入 ${data.items.length} 首`);
+      refreshState();
+    } catch (e) { toast(`失败：${e.message}`); }
   });
 
   // 抽屉导航
@@ -643,6 +802,12 @@ function bind() {
     openPage(a.getAttribute('href').replace('#/', ''));
   }));
   $$('[data-back]').forEach(b => b.addEventListener('click', () => openPage(null)));
+
+  // 浏览器前进/后退
+  window.addEventListener('hashchange', () => {
+    const m = location.hash.match(/^#\/(\w+)/);
+    openPage(m ? m[1] : null, true);
+  });
 
   // DJ 对话
   $('#askForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat($('#askInput').value); });
@@ -668,7 +833,7 @@ function bind() {
     const row = e.target.closest('.q-row'); if (!row) return;
     const id = row.dataset.qid;
     const item = S.lib.songs.find(s => String(s.id) === String(id));
-    if (item) sendChat(`想听 ${item.name} - ${item.artist}`);
+    if (item) { setTab('dj'); sendChat(`想听 ${item.name} - ${item.artist}`); }
   });
 
   // 记录
@@ -678,11 +843,32 @@ function bind() {
   $('#setSave').addEventListener('click', saveSettings);
   $('#setReset').addEventListener('click', resetSettings);
   $('#setRefresh').addEventListener('click', async () => {
-    await Promise.all([loadStats(), loadHistory()]);
+    await Promise.all([loadStats(), loadHistory(), refreshState()]);
     toast('数据已刷新');
   });
-  $('#setSpeak').addEventListener('change', (e) => { S.speak = e.target.checked; ls.set('speak', S.speak); });
-  $('#setAuto').addEventListener('change', (e) => { S.auto = e.target.checked; ls.set('auto', S.auto); const a = $('#autoSwitch'); if (a) a.checked = S.auto; });
+  $('#setSpeak').addEventListener('change', async (e) => {
+    const v = e.target.checked;
+    const prev = S.speak;
+    S.speak = v;
+    try {
+      await saveSettingPatch({ speak: v }, v ? 'AI 语音播报已开启' : 'AI 语音播报已关闭');
+    } catch (err) {
+      S.speak = prev; e.target.checked = prev;
+      toast(`保存失败：${err.message}`);
+    }
+  });
+  $('#setAuto').addEventListener('change', async (e) => {
+    const v = e.target.checked;
+    const prev = S.auto;
+    S.auto = v;
+    try {
+      await saveSettingPatch({ autoFill: v }, v ? '自动续播已开启' : '自动续播已关闭');
+      const a = $('#autoSwitch'); if (a) a.checked = v;
+    } catch (err) {
+      S.auto = prev; e.target.checked = prev;
+      toast(`保存失败：${err.message}`);
+    }
+  });
   $('#setVol').addEventListener('input', (e) => setVol(Number(e.target.value) / 100));
 
   // 歌词点按（仅提示，不能跳转播放位置）
@@ -693,10 +879,11 @@ function bind() {
   // 键盘
   document.addEventListener('keydown', (e) => {
     if (e.target.matches('input,textarea,select')) return;
-    if (e.code === 'Space') { e.preventDefault(); S.speakReady = true; toggleStream(); }
+    if (e.code === 'Space') { e.preventDefault(); toggleStream(); }
     else if (e.key === '1') setTab('queue');
     else if (e.key === '2') setTab('lyrics');
     else if (e.key === '3') setTab('dj');
+    else if (e.key === '/') { e.preventDefault(); setTab('dj'); const inp = $('#askInput'); if (inp) inp.focus(); }
     else if (e.key === 'Escape') {
       if (S.drawOpen) closeDrawer();
       else if (S.page) openPage(null);
@@ -707,14 +894,37 @@ function bind() {
   audio.addEventListener('error', () => {
     if (!S.connected) return;
     clearTimeout(streamRetry);
-    streamRetry = setTimeout(() => {
-      if (!S.connected) return;
-      audio.src = '/api/radio/stream?t=' + Date.now();
-      audio.play().catch(() => {});
-    }, 1500);
+    streamRetry = setTimeout(() => { if (S.connected) startAudio(); }, 1500);
+  });
+  audio.addEventListener('ended', () => {
+    // 服务端结束了这一段流（例如重启）→ 重新接上
+    if (!S.connected) return;
+    clearTimeout(streamRetry);
+    streamRetry = setTimeout(() => { if (S.connected) startAudio(); }, 500);
   });
   audio.addEventListener('playing', renderConnection);
-  audio.addEventListener('pause', () => { if (S.connected) renderConnection(); });
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshState(); });
+}
+
+/* ================= WebSocket（服务端推流状态） ================= */
+let wsRetry = 1000;
+function connectWs() {
+  let ws;
+  try {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}`);
+  } catch { setTimeout(connectWs, wsRetry); return; }
+  ws.onopen = () => { wsRetry = 1000; };
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (!m || !m.type) return;
+    if (m.type === 'radio' && m.data) applyState(m.data);
+    else if (m.type === 'queue' || m.type === 'recommend' || m.type === 'now-playing' || m.type === 'briefing' || m.type === 'suggest') refreshState();
+    else if (m.type === 'vip-expired') toast('部分歌曲只拿到试听片段，登录网易云可解锁完整版');
+  };
+  ws.onclose = () => { ws = null; setTimeout(connectWs, wsRetry); wsRetry = Math.min(10000, wsRetry + 1000); };
+  ws.onerror = () => { try { ws.close(); } catch {} };
 }
 
 /* ================= 启动 ================= */
@@ -724,38 +934,24 @@ async function boot() {
   bind();
   setTab(S.tab || 'queue');
   $('#autoSwitch').checked = S.auto;
+  setOrder();
 
-  await Promise.all([refreshState(), loadHistory(), loadStats()]);
+  await Promise.all([refreshState(), loadHistory(), loadStats(), loadMessages()]);
   renderDj();
 
   // 每 1 秒同步服务端的进度（客户端只是"看"，不推进任何东西）
-  pollTimer = setInterval(async () => {
+  S.running = true;
+  setInterval(async () => {
+    if (!S.running) return;
+    if (document.hidden) return;
     await refreshState();
     syncLyrics();
-    if (S.state && S.state.status === 'playing') {
-      const id = String(S.state.track?.id || '');
-      if (id && S.history[0] && String(S.history[0].id) !== id) {
-        // 换歌后刷新最近播出
-        clearTimeout(window.__histT);
-        window.__histT = setTimeout(loadHistory, 1200);
-      }
-    }
   }, 1000);
 
-  // WebSocket：服务端推流状态
-  try {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}`);
-    ws.onmessage = (ev) => {
-      let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === 'radio' && m.data) {
-        S.state = m.data;
-        S.queued = m.data.queue || [];
-        renderNow();
-      }
-    };
-    ws.onclose = () => setTimeout(() => location.reload(), 30000);
-  } catch {}
+  connectWs();
+
+  const m = location.hash.match(/^#\/(\w+)/);
+  if (m && ['library', 'log', 'settings'].includes(m[1])) openPage(m[1], true);
 }
 
 document.addEventListener('DOMContentLoaded', boot);

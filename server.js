@@ -21,10 +21,12 @@ app.use('/tts', express.static(path.join(__dirname, 'cache/tts')));
 const clients = new Set();
 wss.on('connection', (ws) => {
   clients.add(ws);
-  // 新连接立即推送当前状态
-  const nowPlaying = state.getNowPlaying();
-  if (nowPlaying) ws.send(JSON.stringify({ type: 'now-playing', data: nowPlaying }));
+  // 新连接立即推送完整的电台状态（正在播什么 + 队列），前端一次对齐
+  try {
+    ws.send(JSON.stringify({ type: 'radio', data: radio.now() }));
+  } catch {}
   ws.on('close', () => clients.delete(ws));
+  ws.on('error', () => clients.delete(ws));
 });
 
 function broadcast(payload) {

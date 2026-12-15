@@ -22,6 +22,9 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* hidden 属性永远生效：面板类是 display:flex，会覆盖 UA 的 [hidden] 规则 */
+[hidden] { display: none !important; }
+
 html, body { height: 100%; }
 
 body {
@@ -428,14 +431,17 @@ input[type=range]:disabled { cursor: default; opacity: .35; --music-thumb: 0px; 
   .stage { padding: max(12px, env(safe-area-inset-top)) 20px max(12px, env(safe-area-inset-bottom)); row-gap: clamp(10px, 2.8vh, 26px); grid-template-rows: 44px minmax(0,1fr); }
   .head { width: 100%; max-width: 530px; margin-inline: auto; }
   .brand { display: none; }
-  .board { width: min(100%, 500px); padding: 0; grid-template-columns: 100%; grid-template-rows: auto minmax(0,1fr) auto; grid-template-areas: "song" "views" "controls"; }
-  .views { display: contents; }
-  .tabs { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); height: 44px; gap: 0; }
+  .board { width: min(100%, 500px); padding: 0; grid-template-columns: 100%; grid-template-rows: minmax(0, auto) minmax(0,1fr) auto; grid-template-areas: "song" "views" "controls"; }
+  /* 移动端：tabs 回到 views 网格里（之前 absolute 叠在封面/标题上） */
+  .views { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .tabs { position: static; transform: none; align-self: center; height: 44px; gap: 0; flex: none; }
   .tabs button { padding-inline: clamp(9px, 3vw, 17px); height: 36px; font-size: 13px; }
   .tabs button .ic { display: none; }
-  .pane { grid-area: views; }
-  .identity { gap: 22px; }
-  .cover { width: min(100%, 44dvh, max(75px, 100cqh - 135px)); height: auto; border-radius: 23px; }
+  /* 移动端 .identity 没有确定高度：container-type:size 会让 auto 行塌成 0，所以关掉容器查询、直接给封面定尺寸 */
+  .identity { gap: 14px; min-height: 0; container-type: normal; flex: none; }
+  .cover { width: min(100%, 34dvh, 260px); height: auto; border-radius: 23px; }
+  .info h2 { margin: 4px 0; }
+  .head { padding-bottom: 2px; }
   .info h2 { font-size: 23px; }
   .deck { margin-top: 10px; }
   .controls { margin: 5px auto; }

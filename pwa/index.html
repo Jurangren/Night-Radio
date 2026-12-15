@@ -9,7 +9,7 @@
 <title>Tender Night Radio · 私人电台</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=11">
+<link rel="stylesheet" href="/style.css?v=12">
 </head>
 <body>
 
@@ -108,7 +108,7 @@
           <div class="q-foot">
             <button type="button" class="q-more" id="moreBtn"><svg class="ic"><use href="#i-plus"/></svg>再排一批</button>
             <label class="q-follow">
-              <span>队列只剩两首时自动再排一批</span>
+              <span>队列少于 <b id="autoMin">4</b> 首时自动再排一批</span>
               <input id="autoSwitch" type="checkbox" role="switch" checked>
             </label>
           </div>
@@ -322,6 +322,6 @@
 </section>
 
 <div class="toast" id="toast"></div>
-<script src="/app.js?v=11"></script>
+<script src="/app.js?v=12"></script>
 </body>
 </html>

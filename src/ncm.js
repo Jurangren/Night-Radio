@@ -74,6 +74,7 @@ async function getRecommend() {
     name: s.name,
     artist: s.ar?.map(a => a.name).join(' / ') || '',
     album: s.al?.name || '',
+    duration: s.dt ? Math.round(s.dt / 1000) : 0,
   }));
 }
 

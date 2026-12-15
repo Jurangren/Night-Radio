@@ -14,6 +14,14 @@ const axiosConfig = proxyAgent ? { httpsAgent: proxyAgent, proxy: false } : {};
 
 const USER_DIR = path.join(__dirname, '../user');
 
+// ── AI 网关熔断：网络层失败后 30 秒内直接失败，避免每次请求都白等超时 ──
+const AI_DOWN_COOLDOWN_MS = 30000;
+let aiDownUntil = 0;
+function aiDownError() {
+  const secs = Math.max(1, Math.ceil((aiDownUntil - Date.now()) / 1000));
+  return new Error(`AI 网关暂时不可用（${secs}s 后重试）`);
+}
+
 // ── 账号画像：每次判断前都实时重新拉取（不缓存）──
 async function getProfile() {
   try {
@@ -111,14 +119,22 @@ async function postChat(payload) {
   const key = openai.apiKey();
   if (!key) throw new Error('OPENAI_API_KEY 未配置，无法调用 AI DJ');
 
-  const response = await axios.post(`${openai.baseUrl()}/chat/completions`, payload, {
-    headers: {
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-    },
-    timeout: 60000,
-    ...axiosConfig,
-  });
+  if (Date.now() < aiDownUntil) throw aiDownError();
+  let response;
+  try {
+    response = await axios.post(`${openai.baseUrl()}/chat/completions`, payload, {
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      timeout: Number(process.env.AI_TIMEOUT_MS) || 15000,
+      ...axiosConfig,
+    });
+  } catch (err) {
+    // 没有 HTTP 响应 = 连不上 / 超时 / DNS 失败：熔断一段时间
+    if (!err.response) aiDownUntil = Date.now() + AI_DOWN_COOLDOWN_MS;
+    throw err;
+  }
   return response.data.choices?.[0]?.message || {};
 }
 
@@ -241,6 +257,8 @@ async function structuredRadio(messages, { temperature, model } = {}) {
       }
     }
   } catch (err) {
+    // 网关连不上 / 超时：再试 JSON mode 只会让用户多等一个超时周期，直接抛出
+    if (!err.response) throw err;
     console.warn('[ai] tool calling 不可用，回退 JSON：', (err.response?.data?.error?.message || err.message || '').slice(0, 120));
   }
 

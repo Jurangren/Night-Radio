@@ -62,6 +62,9 @@ function effectiveSettings() {
       ttsInstructions: openai.ttsInstructions(),
       ttsApiKey: MASK(openai.ttsApiKey()),
       autoFillMin: settings.get('autoFillMin', '', 4),
+      speak: settings.get('speak', '', true) !== false,
+      autoFill: settings.get('autoFill', '', true) !== false,
+      ncmBaseUrl: process.env.NCM_API_BASE || 'http://localhost:3001',
     },
     editable: settings.EDITABLE,
     file: settings.FILE,
@@ -92,6 +95,7 @@ router.post('/settings', (req, res) => {
 router.post('/settings/reset', (req, res) => {
   try {
     settings.set(Object.fromEntries(settings.EDITABLE.map(k => [k, ''])));
+    try { require('./radio').reload?.(); } catch {}
     res.json({ ok: true, ...effectiveSettings() });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -157,11 +161,29 @@ router.post('/chat', async (req, res) => {
     response.items = items;
     state.addMessage('user', message);
     state.addMessage('assistant', response.say || '');
+    // 真正排进电台队列，并通过 WS 通知所有前端
+    const added = radio.enqueue(items);
+    response.queued = added;
+    response.radio = radio.now();
+    global.broadcast({ type: 'queue', data: response.radio.queue });
     // 文本先返回；语音由前端按需调用 /api/tts，避免把对话卡在 TTS 上。
     res.json(response);
   } catch (err) {
-    console.error('[/api/chat]', err.message);
-    res.status(500).json({ error: err.message });
+    // AI 网关不可达 / 超时：不把 500 甩给前端，改从本地曲库按关键词找歌排进队列
+    console.warn('[/api/chat] AI 不可用，尝试本地曲库兜底：', err.message);
+    let items = [];
+    try { items = localSearchSongs(message, 6); } catch {}
+    if (items.length) {
+      const added = radio.enqueue(items);
+      const say = added
+        ? 'DJ 网关暂时连不上，先从本地曲库给你排了 ' + added + ' 首。'
+        : 'DJ 网关暂时连不上；你要的这几首已经在队列里了，稍后就会播到。';
+      state.addMessage('user', message);
+      state.addMessage('assistant', say);
+      global.broadcast({ type: 'queue', data: radio.now().queue });
+      return res.json({ say, play: [], reason: '', items, queued: added, radio: radio.now(), fallback: 'library' });
+    }
+    res.status(503).json({ error: 'AI DJ 暂时连不上，本地曲库也没找到匹配的歌：' + err.message });
   }
 });
 
@@ -177,6 +199,35 @@ router.post('/tts', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// 从自然语言里抽关键词，在本地曲库里找歌（AI 不可用时的兜底）
+function localSearchSongs(text, limit = 5) {
+  const raw = String(text || '').trim()
+    .replace(/^(我想|我要|想|要|给我|帮我|请|麻烦|能不能|可以)?\s*(听|放|播|来|推荐|点)?\s*(一首|几首|一些)?\s*/u, '')
+    .replace(/[，。！？,.!?\s]+$/g, '')
+    .trim();
+  const candidates = [raw];
+  // 「想听 歌名 - 艺术家」这种直接拆
+  const parts = raw.split(/\s+[-–—]\s+/);
+  if (parts.length > 1) candidates.push(...parts);
+  // 再按常见语气词拆：「想听王菲的歌」→「王菲」
+  for (const c of [...candidates]) {
+    const m = c.match(/^(.*?)(?:的)?(?:歌|歌曲|音乐)$/u);
+    if (m && m[1]) candidates.push(m[1].trim());
+  }
+  const out = [];
+  const seen = new Set();
+  for (const kw of candidates.map(k => k.trim()).filter(k => k.length >= 1)) {
+    for (const r of state.searchLibrary(kw, 20, 0).songs) {
+      const id = String(r.song_id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, name: r.song_name, artist: r.artist, album: r.album, duration: Number(r.duration) || 0, source: 'library' });
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
 
 // POST /api/resolve — 把 "歌名 - 艺术家" 批量解析成可播放歌曲
 // 先按歌名检索（本地曲库优先），再按艺术家/歌名相似度打分，避免整串搜索命中无关歌曲。
@@ -352,11 +403,25 @@ router.get('/stream/:id', async (req, res) => {
 router.post('/recommend', async (req, res) => {
   try {
     const recent = state.getRecentPlays(30);
-    const response = await claude.recommend(recent);
+    let response = { say: '', play: [], reason: '' };
+    let aiError = '';
+    try {
+      response = await claude.recommend(recent);
+    } catch (err) {
+      aiError = err.message;
+      console.warn('[/api/recommend] AI 不可用，改用本地曲库 / 每日推荐：', err.message);
+    }
 
     // 不再等待 TTS：文本和歌单立即返回，语音由前端按需请求。
-    const items = await resolveNames(response.play || []);
-    const payload = { ...response, items };
+    let items = await resolveNames(response.play || []);
+    if (!items.length) {
+      // AI 失败或没解析出歌：从本地曲库 / 网易云每日推荐补一批
+      const added = await radio.fallbackBatch(10);
+      if (!added) return res.status(503).json({ error: aiError || '暂时没有可播放的歌曲（本地曲库为空且网易云不可达）' });
+      items = radio.now().queue.slice(0, 10);
+    }
+    const added = radio.enqueue(items);
+    const payload = { ...response, items, queued: added, radio: radio.now() };
     global.broadcast({ type: 'recommend', ...payload });
     res.json(payload);
   } catch (err) {

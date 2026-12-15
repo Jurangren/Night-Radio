@@ -13,12 +13,18 @@ let _cache = null;
 let _cacheTime = 0;
 const CACHE_TTL = 30 * 60 * 1000; // 30 分钟
 
+function hasRealKey() {
+  const k = String(API_KEY || '').trim();
+  return !!k && !/^your[_-]/i.test(k) && k !== 'your_openweather_api_key';
+}
+
 async function getCurrent() {
   if (_cache && Date.now() - _cacheTime < CACHE_TTL) return _cache;
+  if (!hasRealKey()) throw new Error('OPENWEATHER_API_KEY 未配置');
 
   const { data } = await axios.get('https://api.openweathermap.org/data/2.5/weather', {
     params: { q: CITY, appid: API_KEY, units: 'metric', lang: LANG },
-    timeout: 10000,
+    timeout: 5000,
     ...axiosOpts,
   });
 
