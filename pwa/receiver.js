@@ -3,7 +3,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   const stream = new Audio();
   stream.preload = 'none';
   let state = 'off', generation = 0, retry, ramp, until = 0;
-  let level = 0, duck = 1, voice = null, automatic = ls.get('chatVoice', true);
+  let level = 0, duck = 1, voice = null, pendingVoice = null, automatic = ls.get('chatVoice', true);
 
   let duckTimer, ducking = false, introAudio = null, intro = null, lastIntro = '', speech = null;
   let enabled = ls.get('duckEnabled',true);
@@ -245,7 +245,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     speechSynthesis.speak(utterance);
   }
   function playIntro() {
-    if (!intro || intro.key === lastIntro || voice || state !== 'on' || Date.now()>intro.expires) return;
+    if (!intro || intro.key === lastIntro || voice || pendingVoice || state !== 'on' || Date.now()>intro.expires) return;
     lastIntro = intro.key;
     const {url,text} = intro;
     const urls = intro.urls?.length ? [...intro.urls] : url ? [url] : [];
@@ -289,54 +289,83 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   }
   function mark(btn, status) {
     btn.dataset.voice = status;
-    btn.title = status === 'idle' ? '朗读这条回复' : '停止朗读';
+    btn.title = status === 'idle' ? '朗读这条回复' : status === 'loading' ? '取消加载' : '停止朗读';
     btn.setAttribute('aria-label',btn.title);
     $('use',btn).setAttribute('href',status === 'idle' ? '#i-volume-2' : '#i-stop');
   }
+  // A pending reply owns no mixer resources until the browser actually starts it.
+  function disposeReply(entry) {
+    const {audio,controller,btn} = entry;
+    audio.onplaying = audio.onended = audio.onerror = null;
+    controller.abort();
+    audio.pause(); audio.removeAttribute('src'); audio.load();
+    mark(btn,'idle');
+  }
+  function finishReply(entry) {
+    if (entry === pendingVoice) pendingVoice = null;
+    else if (entry === voice) {
+      voice = null;
+      releaseVoiceSource();
+      duckTo(false);
+    } else return;
+    disposeReply(entry);
+    if (!voice && !pendingVoice && intro) queueMicrotask(playIntro);
+  }
   function stopVoice() {
-    if (!voice) return;
-    const old = voice;
-    voice = null;
-    old.controller.abort();
-    releaseVoiceSource();
-    old.audio.pause(); old.audio.removeAttribute('src'); old.audio.load();
-    mark(old.btn,'idle'); duckTo(false);
-    if (intro) queueMicrotask(playIntro);
+    if (pendingVoice) finishReply(pendingVoice);
+    if (voice) finishReply(voice);
   }
   async function speak(btn, isAuto = false) {
     if (!btn || (isAuto && !automatic)) return;
-    stopIntro();
-    const same = voice?.btn === btn;
-    stopVoice();
-    if (same) return;
+    const same = [voice,pendingVoice].find(entry=>entry?.btn === btn);
+    if (same) {
+      if (!isAuto) finishReply(same);
+      return;
+    }
+    if (pendingVoice) finishReply(pendingVoice);
     prepareVoice();
     const text = $('.message',btn.closest('.bubble')).textContent;
     const messageId = btn.dataset.messageId;
     const chunks = messageId ? [text] : text.match(/[\s\S]{1,550}/gu) || [];
     const urls = [];
-    const entry = voice = { btn, audio: new Audio(), controller: new AbortController() };
+    const entry = pendingVoice = { btn, audio: new Audio(), controller: new AbortController() };
     const { audio,controller } = entry;
+    const current = () => pendingVoice === entry || voice === entry;
     const fail = () => {
-      if (voice !== entry) return;
-      stopVoice(); toast('未能朗读，请点消息旁的喇叭重试');
+      if (!current()) return;
+      finishReply(entry); toast('未能朗读，请点消息旁的喇叭重试');
     };
     async function next() {
-      if (voice !== entry) return;
-      if (!chunks.length && !urls.length) return stopVoice();
+      if (!current()) return;
+      if (!chunks.length && !urls.length) return finishReply(entry);
       mark(btn,'loading');
       try {
         if (!urls.length) {
           const data = await api('/api/tts',{method:'POST',body:{text:chunks.shift(),messageId},signal:controller.signal});
-          if (voice !== entry) return;
+          if (!current()) return;
           urls.push(...(data.urls?.length ? data.urls : [data.audio]));
         }
-        audio.src = urls.shift(); mix();
+        if (!urls[0]) return fail();
+        if (pendingVoice === entry) audio.volume = 0;
+        audio.src = urls.shift();
         await audio.play();
       } catch { fail(); }
     }
     audio.onplaying = () => {
-      if (voice !== entry) return;
-      duckTo(true); mark(btn,'speaking');
+      if (!current()) return;
+      if (pendingVoice === entry) {
+        const previous = voice;
+        pendingVoice = null;
+        voice = entry;
+        if (previous) {
+          releaseVoiceSource();
+          disposeReply(previous);
+        }
+        stopIntro();
+        mix();
+      }
+      if (!ducking) duckTo(true);
+      mark(btn,'speaking');
     };
     audio.onended = next;
     audio.onerror = fail;

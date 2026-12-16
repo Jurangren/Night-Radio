@@ -40,3 +40,19 @@ test('all three panels can expand and restore without a visible heading',()=>{
    assert.ok(panels.every(p=>!p.hidden && p.btn['aria-label']===p.btn.label));
  }
 });
+
+test('repeated broadcasts retain individual start times and track lengths',()=>{
+ const vm=require('node:vm');
+ const source=fs.readFileSync(path.join(base,'pwa/app.js'),'utf8');
+ const context={icon:()=>'',coverUrl:()=>'',esc:String,fmt:String};
+ vm.runInNewContext(source.slice(source.indexOf('function historyItem('),source.indexOf('function renderQueue(')),context);
+ const row={song_id:1,song_name:'A',length_sec:203};
+ for (const played_at of [1700010000,1700020000]) {
+   const item=context.historyItem({...row,played_at});
+   const rendered=context.rowHtml(item,0);
+   assert.ok(rendered.includes(`datetime="${new Date(played_at*1000).toISOString()}"`));
+   assert.match(rendered,/class="q-duration"[^>]*>203<\/span>/);
+   assert.match(rendered,/\d\d:\d\d:\d\d<\/time>/);
+ }
+ assert.equal(context.playTime(undefined),'');
+});

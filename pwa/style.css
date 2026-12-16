@@ -118,6 +118,13 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .q-copy > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .q-copy strong { font-weight: 550; font-size: clamp(14px,1.04vw,16px); }
 .q-copy small { font-size: 13px; color: #abb4d0; }
+.q-timing { flex:none; display:grid; justify-items:end; gap:4px; }
+.q-start { display:flex; align-items:center; gap:4px; font:11px/1.2 var(--mono); color:#adb6d6; white-space:nowrap; }
+.q-start .ic { width:12px; height:12px; opacity:.8; }
+@media (max-width:440px) {
+  .q-row:has(.q-start) .q-num, .q-start .ic { display:none; }
+  .q-row:has(.q-start) { gap:7px; padding-inline:4px; }
+}
 .q-num, .q-duration { flex: none; font: 13px var(--mono); color: var(--subtle); font-variant-numeric: tabular-nums; }
 .q-num { width: 24px; text-align: center; }
 .q-row[aria-current] :is(.q-num,strong,.q-duration) { color: var(--accent); }

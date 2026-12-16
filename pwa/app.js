@@ -180,6 +180,23 @@ function loadLines(id) {
 }
 
 /* ================= 队列 / 最近播出 ================= */
+function historyItem(row) {
+  return {
+    id: String(row.song_id), name: row.song_name, artist: row.artist,
+    duration: Number(row.length_sec) || 0, startedAt: Number(row.played_at) * 1000,
+  };
+}
+
+function playTime(ms) {
+  if (!ms || !Number.isFinite(ms)) return '';
+  const date = new Date(ms), now = new Date();
+  const clock = date.toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const prefix = date.toDateString() === now.toDateString() ? '' : date.toLocaleDateString('zh-CN',{
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',month:'2-digit',day:'2-digit',
+  }) + ' ';
+  return `<time class="q-start" datetime="${date.toISOString()}" title="开始播放 · ${date.toLocaleString('zh-CN',{hour12:false})}">${icon('clock')}${prefix}${clock}</time>`;
+}
+
 function rowHtml(item, i, { selected = false, num = null, editable = false } = {}) {
   const url = coverUrl(item);
   const hint = selected ? '正在播出' : '设为下一首';
@@ -189,7 +206,7 @@ function rowHtml(item, i, { selected = false, num = null, editable = false } = {
       <span class="q-num">${selected ? '<span class="bars"><i></i><i></i><i></i><i></i></span>' : String(num ?? i+1).padStart(2,'0')}</span>
       <span class="q-thumb">${url ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<svg class="ic"><use href="#i-disc"/></svg>'}</span>
       <span class="q-copy"><strong>${esc(item.name || '—')}</strong><small>${item.discovery ? '<span class="discovery">新发现</span>' : ''}${esc(item.artist || '—')}</small></span>
-      <span class="q-duration">${length ? fmt(length) : '–:––'}</span>
+      <span class="q-timing"><span class="q-duration" title="歌曲时长">${length ? fmt(length) : '–:––'}</span>${playTime(item.startedAt)}</span>
     </button>
     ${editable && !selected ? `<button class="jump" data-now="${esc(item.id)}" title="立即切到这首" aria-label="立即切到 ${esc(item.name)}">${icon('skip')}</button>` : ''}
   </li>`;
@@ -201,7 +218,7 @@ function renderQueue() {
   if (!list) return;
   const isHist = S.qtab === 'history';
   const queue = Array.isArray(S.queued) ? S.queued : [];
-  const source = isHist ? S.history : [ ...(st.track ? [st.track] : []), ...queue ];
+  const source = isHist ? S.history : [ ...(st.track ? [{...st.track,startedAt:st.startedAt,duration:st.duration || st.track.duration}] : []), ...queue ];
   $('#skip').disabled = !queue.length || changingQueue;
   const hint = st.preloaded === queue[0]?.id && queue.length ? '下一首已就绪' : '点选歌曲，设为下一首';
   if ($('#queueHint').textContent !== hint) $('#queueHint').textContent = hint;
@@ -212,7 +229,7 @@ function renderQueue() {
 
   // 内容签名没变就不重写 DOM（否则每秒轮询会打断滚动与点击）
   const sig = (isHist ? 'h|' : 'q|') + q + '|' + rows.map(({ item, i }) =>
-    [item.id, item.name, item.artist, item.duration, item.discovery, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
+    [item.id, item.name, item.artist, item.duration, item.startedAt, item.discovery, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
   ).join('|');
   if (sig !== S.queueSig) {
     S.queueSig = sig;
@@ -261,7 +278,8 @@ function ensureCovers(items) {
         const img = new Image();
         img.loading = 'lazy'; img.alt = ''; img.src = meta.cover;
         $('.q-thumb', row).replaceChildren(img);
-        if (meta.duration) $('.q-duration', row).textContent = fmt(meta.duration);
+        const duration = $('.q-duration', row);
+        if (meta.duration && duration.textContent === '–:––') duration.textContent = fmt(meta.duration);
       }
       if (ids.length === 60) ensureCovers(items);
     });
@@ -354,7 +372,8 @@ function bubble(m) {
 
 function renderDj() {
   const box = $('#djLog');
-  receiver.stopVoice();
+  // Reuse the live controls when the chat is redrawn, including while waiting for the DJ.
+  const controls = $$('[data-voice]:not([data-voice="idle"])',box);
   const parts = S.messages.slice(S.historyStart).map(bubble);
   if (S.historyStart) {
     parts.unshift('<button class="earlier" type="button"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>查看更早的对话</button>');
@@ -362,6 +381,11 @@ function renderDj() {
   if (!parts.length) parts.push(bubble({ content: '想听什么？告诉我一首歌，或选一种心情。' }));
   if (S.chatBusy) parts.push(bubble({ content: '正在想…',busy:true }));
   box.innerHTML = parts.join('');
+  for (const btn of controls) {
+    const replacement = $$('[data-message-id]',box).find(el=>el.dataset.messageId === btn.dataset.messageId &&
+      (btn.dataset.messageId || el.nextElementSibling.textContent === btn.nextElementSibling.textContent));
+    replacement?.replaceWith(btn);
+  }
   $('#askForm button').disabled = S.chatBusy;
   $$('#moods button').forEach(b => { b.disabled = S.chatBusy; });
   // Show the start of a long reply, not a disconnected fragment at its end.
@@ -378,7 +402,7 @@ async function sendChat(text) {
   if (!text || S.chatBusy) return;
   receiver.prepareVoice();
   S.chatBusy = true;
-  let readReply = false;
+  let replyId;
   const input = $('#askInput');
   if (input && input.value.trim() === text) input.value = '';
   const outgoing = {role:'user',content:text,created_at:Date.now()/1000};
@@ -386,7 +410,7 @@ async function sendChat(text) {
   renderDj();
   try {
     const data = await api('/api/chat', { method: 'POST', body: { message: text } });
-    readReply = !!data.say;
+    if (data.say) replyId = data.messageId;
     const items = Array.isArray(data.items) ? data.items : [];
     outgoing.created_at = data.sentAt || outgoing.created_at;
     if (data.say) S.messages.push({id:data.messageId, role: 'assistant', content: data.say, created_at:data.repliedAt || Date.now()/1000 });
@@ -401,7 +425,7 @@ async function sendChat(text) {
   } finally {
     S.chatBusy = false;
     renderDj();
-    if (readReply) receiver.speak($('#djLog .bubble:last-child [data-voice]'),true);
+    if (replyId) receiver.speak($$('#djLog [data-message-id]').find(btn=>btn.dataset.messageId === String(replyId)),true);
   }
 }
 
@@ -482,10 +506,7 @@ async function refreshState() {
 async function loadHistory() {
   try {
     const rows = await api('/api/history?limit=60');
-    S.history = (rows || []).map(r => ({
-      id: String(r.song_id), name: r.song_name, artist: r.artist, album: '', duration: 0,
-      cover: '',
-    }));
+    S.history = (rows || []).map(historyItem);
     renderQueue();
   } catch {}
 }
@@ -613,9 +634,7 @@ function renderLog() {
   const list = $('#logList');
   const chat = $('#chatLog');
   if (!list || !chat) return;
-  list.innerHTML = (S.log.hist || []).map((r,i) => rowHtml({
-    id: String(r.song_id), name: r.song_name, artist: r.artist,
-  }, i)).join('') || `<li class="q-empty">还没有播出记录</li>`;
+  list.innerHTML = (S.log.hist || []).map((row,i)=>rowHtml(historyItem(row),i)).join('') || `<li class="q-empty">还没有播出记录</li>`;
   chat.innerHTML = S.log.msgs.map(bubble).join('')
     || '<div class="q-empty">还没有说过话</div>';
   ensureCovers((S.log.hist || []).map(r => ({ id: String(r.song_id) })));

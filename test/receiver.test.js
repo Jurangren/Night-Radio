@@ -116,3 +116,53 @@ test('TTS has an independent volume layered on master; music and ducking are unc
   total=0;receiver.mix();assert.equal(media[0].volume,0);assert.equal(gain.value,0);
   media[2].onended();assert.ok(sources[1].detached);
 });
+
+test('a pending reply does not interrupt chat or intro until its playing event', async () => {
+  const media = [], nodes = new Map(), requests = [];
+  const node = () => Object.assign(new EventTarget(), {
+    dataset:{}, setAttribute(k,v){this[k]=v;}, getAttribute(k){return this[k];}, closest(){return this;},
+  });
+  function $(selector) {
+    if (!nodes.has(selector)) nodes.set(selector,node());
+    return nodes.get(selector);
+  }
+  class Audio extends EventTarget {
+    constructor(){super(); media.push(this);}
+    async play(){this.paused=false; this.dispatchEvent(new Event('playing'));}
+    pause(){this.paused=true;}
+    load(){}
+    removeAttribute(){}
+  }
+  const context={Audio,document:node(),AbortController,Date,performance,queueMicrotask,
+    setInterval:()=>1,clearInterval(){},clearTimeout};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../pwa/receiver'),'utf8'),context);
+  const receiver=context.createReceiver({$,volume:()=>.8,toast(){},ls:{get:(k,d)=>d,set(){}},
+    api:(_,opts)=>new Promise((resolve,reject)=>requests.push({resolve,reject,signal:opts.signal}))});
+  const first=node(), second=node(), third=node();
+  $('.message').textContent='测试';
+  receiver.connect();
+  const now=Date.now();
+  receiver.syncIntro({station:1,startedAt:now,serverTime:now,intro:{url:'/intro',readyAt:now}});
+  media[1].onplaying();
+  const a=receiver.speak(first,true);
+  requests[0].resolve({urls:['/one','/two']});await a;
+  assert.equal(media[1].paused,false,'play() alone cannot stop the intro');
+  media[2].onplaying();assert.equal(media[1].paused,true);
+  const b=receiver.speak(second,true);
+  assert.equal(first.dataset.voice,'speaking');
+  await media[2].onended();media[2].onplaying();
+  assert.equal(media[2].src,'/two','old Japanese sentences continue while waiting');
+  requests[1].reject(Error('offline'));await b;
+  assert.equal(second.dataset.voice,'idle');assert.equal(media[2].paused,false);
+  const c=receiver.speak(second,true);
+  const d=receiver.speak(third,true);
+  assert.equal(requests[2].signal.aborted,true);
+  requests[2].resolve({audio:'/late'});await c;
+  assert.equal(media[4].paused,true);
+  requests[3].resolve({audio:'/next'});await d;
+  assert.equal(media[2].paused,false);assert.equal(media[5].volume,0);
+  media[5].onplaying();
+  assert.equal(media[2].paused,true);assert.equal(first.dataset.voice,'idle');
+  assert.equal(media[5].volume,.8);assert.equal(third.dataset.voice,'speaking');
+  await receiver.speak(third);assert.equal(media[5].paused,true);
+});
