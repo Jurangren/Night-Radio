@@ -7,7 +7,7 @@ test('top navigation dock is hover-only and the main content has no header heigh
  assert.ok(!/<a class="brand"|id="fullscreen"|class="vinyl"|id="viewToggle"|id="btnMenu"|id="i-menu"/.test(html));
  assert.doesNotMatch(css,/#dock\s*\{[^}]*flex-direction:\s*column/);
  assert.match(html,/id="favorite"/);assert.match(html,/id="duckEnabled"/);assert.match(html,/id="duckAmount"/);
- assert.match(html,/id="setTtsVol"/);assert.match(html,/id="setVol"/);assert.ok(html.indexOf('id="setTtsVol"')>html.indexOf('id="setVol"'));
+ assert.match(html,/id="setTtsVol" min="0" max="300" step="1" value="100"/);assert.match(html,/id="setVol" min="0" max="100"/);assert.ok(html.indexOf('id="setTtsVol"')>html.indexOf('id="setVol"'));
  const dj=html.match(/<section class="dj" id="paneDj">([\s\S]*?)<\/section>/)?.[1]||'';
  assert.match(dj,/id="autoVoice"/);assert.match(dj,/id="djLog"/);
  assert.match(html,/id="autoVoice"[^>]*title="自动朗读已开启，点击关闭"/);

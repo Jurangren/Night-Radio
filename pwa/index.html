@@ -10,7 +10,7 @@
 <link rel="icon" href="/assets/night.svg">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=20">
+<link rel="stylesheet" href="/style.css?v=21">
 </head>
 <body>
 
@@ -227,7 +227,7 @@
       <label class="row"><span>DJ 点评语音<small>有人收听时生成点评，关闭语音仍可在对话中阅读</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
       <label class="row"><span>自动续播<small>队列不足时，让 DJ 自动补充歌曲</small></span><input type="checkbox" id="setAuto" role="switch" checked></label>
       <div class="row static"><span>总音量 <small>音乐与 TTS 共用的本机主音量</small></span><input type="range" id="setVol" min="0" max="100" step="1" value="62" aria-label="总音量"><b id="setVolVal">62%</b></div>
-      <div class="row static"><span>TTS 音量 <small>单独调节 DJ 串场与聊天朗读，叠加在总音量之上，不影响音乐</small></span><input type="range" id="setTtsVol" min="0" max="100" step="1" value="100" aria-label="TTS 音量"><b id="setTtsVolVal">100%</b></div>
+      <div class="row static"><span>TTS 音量 <small>100% 原声 · 最高 300%</small></span><input type="range" id="setTtsVol" min="0" max="300" step="1" value="100" aria-label="TTS 音量"><b id="setTtsVolVal">100%</b></div>
     </div>
 
     <div class="card">
@@ -342,9 +342,9 @@
   </form>
 </dialog>
 <div class="toast" id="toast" role="status"></div>
-<script src="/landscape.js?v=20"></script>
-<script src="/receiver.js?v=20"></script>
-<script src="/timeline.js?v=20"></script>
-<script src="/app.js?v=20"></script>
+<script src="/landscape.js?v=21"></script>
+<script src="/receiver.js?v=21"></script>
+<script src="/timeline.js?v=21"></script>
+<script src="/app.js?v=21"></script>
 </body>
 </html>

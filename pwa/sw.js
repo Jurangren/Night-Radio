@@ -1,5 +1,5 @@
-const CACHE = 'tender-night-radio-v13';
-const SHELL = ['/', '/index.html', '/style.css?v=20', '/app.js?v=20', '/manifest.json', '/landscape.js?v=20', '/assets/night.svg', '/receiver.js?v=20', '/timeline.js?v=20'];
+const CACHE = 'tender-night-radio-v14';
+const SHELL = ['/', '/index.html', '/style.css?v=21', '/app.js?v=21', '/manifest.json', '/landscape.js?v=21', '/assets/night.svg', '/receiver.js?v=21', '/timeline.js?v=21'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

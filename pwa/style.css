@@ -607,6 +607,8 @@ input[role=switch]:checked::before { transform: translateX(16px); background: #2
 #favorite:not([aria-pressed]) { opacity:.5; }
 #favorite:hover { color:#ff8aa5; }
 #duckAmount:disabled { opacity:.4; cursor:default; }
+#pageSettings .row:has(#setVol, #setTtsVol) { display:grid; grid-template-columns:minmax(0,1fr) clamp(88px,8vw,132px) 42px; gap:9px; }
+#setVol, #setTtsVol { width:100%; min-width:0; }
 #setVolVal, #setTtsVolVal { flex:none; min-width:42px; text-align:right; color:var(--accent); font:600 13px var(--mono); }
 .broadcast-label { display:flex; align-items:center; gap:7px; color:var(--accent); font-size:12px; font-weight:600; line-height:1.5; margin:3px 0 4px; }
 .broadcast-label span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

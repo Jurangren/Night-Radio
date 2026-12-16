@@ -5,7 +5,11 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
-const paintRange = (el) => { const pct = Math.min(100, Math.max(0, Number(el?.value) || 0)); el?.style?.setProperty('--music-progress', `${pct}%`); };
+function paintRange(el) {
+  const fraction = (el.valueAsNumber - Number(el.min)) / (Number(el.max) - Number(el.min));
+  el.style.setProperty('--music-progress', `${clamp(fraction, 0, 1) * 100}%`);
+  el.setAttribute('aria-valuetext', `${el.value}%`);
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const fmt = (sec) => {
@@ -41,7 +45,7 @@ const S = {
   coverPending: new Set(),
   coverMiss: new Map(),  // id -> 失败时间（60s 内不重复请求）
   volume: clamp(ls.get('vol', 0.62), 0, 1),
-  ttsVolume: clamp(ls.get('ttsVol', 1), 0, 1),
+  ttsVolume: clamp(ls.get('ttsVol', 1), 0, 3),
   qtab: 'queue',
   qfilter: '',
   focus: '',
@@ -372,6 +376,7 @@ function renderDj() {
 async function sendChat(text) {
   text = String(text || '').trim();
   if (!text || S.chatBusy) return;
+  receiver.prepareVoice();
   S.chatBusy = true;
   let readReply = false;
   const input = $('#askInput');
@@ -1090,7 +1095,7 @@ function bind() {
   setVol(S.volume);
   // TTS is relative to master. Keeping this separate lets DJ speech stay audible in quiet music.
   const setTtsVol = (v) => {
-    S.ttsVolume = clamp(v, 0, 1);
+    S.ttsVolume = clamp(v, 0, 3);
     ls.set('ttsVol', S.ttsVolume);
     receiver.mix();
     const pct = Math.round(S.ttsVolume * 100);
@@ -1099,7 +1104,10 @@ function bind() {
     $('#setTtsVolVal').textContent = `${pct}%`;
   };
   setTtsVol(S.ttsVolume);
-  $('#setTtsVol').addEventListener('input', (e) => setTtsVol(Number(e.target.value) / 100));
+  $('#setTtsVol').addEventListener('input', (e) => {
+    setTtsVol(e.target.valueAsNumber / 100);
+    receiver.prepareVoice();
+  });
   $('#volRange').addEventListener('input', (e) => setVol(Number(e.target.value)));
   $('#muteBtn').addEventListener('click', () => {
     if (S.volume > 0) { S.lastVol = S.volume; setVol(0); } else setVol(S.lastVol || 0.62);

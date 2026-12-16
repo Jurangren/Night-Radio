@@ -91,4 +91,28 @@ test('TTS has an independent volume layered on master; music and ducking are unc
   total=1;speech=1;receiver.mix();assert.equal(media[1].volume,1);
   assert.ok(Math.abs(media[0].volume-.5)<.01);
   total=.8;speech=.35;receiver.mix();assert.ok(Math.abs(media[1].volume-.28)<1e-9);assert.ok(Math.abs(media[0].volume-ducked)<.01);
+  speech=3;receiver.mix();assert.equal(media[1].volume,1,'native fallback must never exceed 1');
+  const sources=[];
+  const gain={value:1,setTargetAtTime(value){this.value=value;},cancelScheduledValues(){}};
+  context.AudioContext=class {
+    state='running';currentTime=0;
+    createGain(){return {gain,connect(){}};}
+    createMediaElementSource(audio){
+      const node={audio,connect(){},disconnect(){this.detached=true;}};
+      sources.push(node);return node;
+    }
+  };
+  receiver.mix();
+  assert.equal(sources[0].audio,media[1]);assert.equal(gain.value,total*3);
+  assert.equal(media[0].volume,ducked);
+  speech=0;receiver.mix();advance(1000);
+  assert.equal(gain.value,0);assert.equal(media[0].volume,total,'silent TTS releases ducking');
+  speech=3;receiver.mix();advance(500);
+  assert.equal(gain.value,total*3);assert.equal(media[0].volume,ducked);
+  media[1].onended();assert.ok(sources[0].detached);
+  receiver.syncIntro({station:1,startedAt:time,serverTime:time,intro:{urls:['/first','/second'],readyAt:time}});
+  assert.equal(sources[1].audio,media[2]);assert.equal(gain.value,total*3);
+  media[2].onended();assert.equal(media[2].src,'/second');assert.equal(sources.length,2);
+  total=0;receiver.mix();assert.equal(media[0].volume,0);assert.equal(gain.value,0);
+  media[2].onended();assert.ok(sources[1].detached);
 });

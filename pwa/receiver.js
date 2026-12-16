@@ -10,7 +10,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   let amount = Math.min(100,Math.max(0,Number(ls.get('duckAmount',80))));
   function duckTo(talking) {
     ducking = talking;
-    const target = enabled && talking ? 1-amount/100 : 1;
+    const target = enabled && talking && voiceVolume() > 0 ? 1-amount/100 : 1;
     const from = duck, start = performance.now(), duration = target<from ? 460 : 940;
     clearInterval(duckTimer);
     if (from === target) return;
@@ -37,10 +37,59 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   });
   showDucking();
 
+  // Only route TTS through Web Audio. The live music stream keeps its own fade and ducking.
+  let context, gain, source, muted = voiceVolume() === 0;
+  function prepareVoice() {
+    if (voiceVolume() <= 1 && !context) return;
+    const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      if (!context) {
+        context = new AudioCtx();
+        gain = context.createGain();
+        gain.connect(context.destination);
+        context.onstatechange = () => { if (context.state === 'running') mix(); };
+      }
+      if (context.state === 'suspended') context.resume().catch(()=>{});
+    } catch { /* Keep native playback on devices without Web Audio. */ }
+  }
+  function releaseVoiceSource() {
+    source?.disconnect();
+    source = null;
+  }
   function mix() {
     stream.volume = volume() * level * duck;
-    if (voice) voice.audio.volume = voiceVolume();
-    if (introAudio) introAudio.volume = voiceVolume() * level;
+    const output = voiceVolume();
+    if (muted !== (output === 0)) {
+      muted = output === 0;
+      if (ducking) duckTo(true);
+    }
+    if (speech) {
+      if (muted) stopIntro();
+      else speech.volume = Math.min(1,output);
+    }
+    const audio = voice?.audio || introAudio;
+    if (!audio) return;
+    const value = output * (audio === introAudio ? level : 1);
+    if (!source && output > 1) {
+      prepareVoice();
+      if (context?.state === 'running' && gain) {
+        try {
+          source = context.createMediaElementSource(audio);
+          source.connect(gain);
+          gain.gain.value = value;
+          audio.volume = 1;
+        } catch { releaseVoiceSource(); }
+      }
+    }
+    if (!source) {
+      audio.volume = Math.min(1,value);
+    } else if (value === 0) {
+      gain.gain.cancelScheduledValues(context.currentTime);
+      gain.gain.value = 0;
+    } else {
+      gain.gain.setTargetAtTime(value,context.currentTime,0.008);
+    }
   }
   function fade(to, duration, done) {
     clearInterval(ramp);
@@ -74,6 +123,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     $('#infoBars').hidden = next !== 'on';
   }
   function connect() {
+    prepareVoice();
     const ticket = ++generation;
     clearTimeout(retry);
     clearInterval(ramp);
@@ -178,6 +228,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     if (introAudio) {
       const a = introAudio; introAudio = null;
       a.onended = a.onerror = a.onplaying = null;
+      releaseVoiceSource();
       a.pause(); a.removeAttribute('src'); a.load();
     }
     if (speech) { speech = null; speechSynthesis.cancel(); }
@@ -186,7 +237,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   function browserVoice(text) {
     if (!('speechSynthesis' in window)) { toast('本次 DJ 语音暂不可用'); return; }
     const utterance = speech = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'zh-CN'; utterance.volume = voiceVolume();
+    utterance.lang = 'zh-CN'; utterance.volume = Math.min(1,voiceVolume());
     utterance.onstart = () => { if (speech === utterance) duckTo(true); };
     utterance.onend = utterance.onerror = () => {
       if (speech === utterance) { speech = null; duckTo(false); }
@@ -247,6 +298,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     const old = voice;
     voice = null;
     old.controller.abort();
+    releaseVoiceSource();
     old.audio.pause(); old.audio.removeAttribute('src'); old.audio.load();
     mark(old.btn,'idle'); duckTo(false);
     if (intro) queueMicrotask(playIntro);
@@ -257,6 +309,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     const same = voice?.btn === btn;
     stopVoice();
     if (same) return;
+    prepareVoice();
     const text = $('.message',btn.closest('.bubble')).textContent;
     const messageId = btn.dataset.messageId;
     const chunks = messageId ? [text] : text.match(/[\s\S]{1,550}/gu) || [];
@@ -296,7 +349,7 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     if (btn) speak(btn);
   });
   auto(automatic);
-  return { mix, toggle, toggleTimer, speak, stopVoice, syncIntro,
+  return { mix, prepareVoice, toggle, toggleTimer, speak, stopVoice, syncIntro,
     connect() { if (state==='off' || state==='leaving') connect(); },
     disconnect() { if (state!=='off' && state!=='leaving') disconnect(); },
     retune() { if (state === 'on' || state === 'tuning') connect(); } };

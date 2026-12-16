@@ -49,7 +49,7 @@ test('spoken prompt previews match intro, interactive and scheduled requests; tu
   const narration=load('narration',{'./prompts':prompts});
   const dj=load('claude',{
     './prompts':prompts,'./narration':narration,'./state':{getMessages:()=>[],getLibraryStats:()=>({total:0})},
-    './weather':{getCurrent:async()=>null},'./account':{buildProfile:async()=>null},'./song-context':{describe:async()=>({})},
+    './weather':{getCurrent:async()=>null},'./account':{buildProfile:async()=>null},'./song-context':{describe:async track=>({热评线索:Array.from({length:10},(_,i)=>`${track.id} 的热评 ${i+1}`)})},
     './openai':{apiKey:()=>'fake',baseUrl:()=>'http://test',chatModel:()=>'test',supportsTemperature:()=>true},
     'https-proxy-agent':{HttpsProxyAgent:function(){}},axios:{post:async(_,payload)=>{
       requests.push(payload);
@@ -58,6 +58,7 @@ test('spoken prompt previews match intro, interactive and scheduled requests; tu
       return {data:{choices:[{message:{content}}]}};
     }},
   });
+  dj.setSongProvider(()=>({track:{id:'current'}}));
   for (active of [true,false]) {
     const rows=prompts.list();
     const rules=rows.find(r=>r.id==='intro').voiceRules;
@@ -79,6 +80,11 @@ test('spoken prompt previews match intro, interactive and scheduled requests; tu
     }
     for(const req of requests){
       const system=req.messages[0].content;
+      const clues=req.messages.find(m=>m.content.startsWith('仅供参考的'));
+      assert.equal(clues.role,'user');
+      const comments=JSON.parse(clues.content.split('：')[1]);
+      assert.equal(comments.length,10);
+      assert.equal(comments[9],`${req.tools?'current':'1'} 的热评 10`);
       if (active) assert.equal(system.split(rules).length,2);
       else assert.doesNotMatch(JSON.stringify(req),/日语用短句|<日文>|<对应日文>/);
       if(req.tools)assert.equal(req.tools[0].function.parameters.properties.say.description.includes('{中文}<日文>'),active);
