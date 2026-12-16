@@ -55,12 +55,23 @@ function facts(id) {
   });
 }
 
+// Fetch only the text, not usernames, avatars, replies or account identifiers.
+async function hotComments(id) {
+  if (!/^\d+$/.test(String(id))) return [];
+  return memo('hot:'+id,async()=>{
+    const r = await music.comment_hot({type:0,id:String(id),limit:10,offset:0});
+    return (r.body?.hotComments || []).slice(0,10).map(row=>String(row.content || '')
+      .replace(/https?:\/\/\S+|@[\w\u4e00-\u9fff-]+/g,'').replace(/\s+/g,' ').trim().slice(0,450)).filter(Boolean);
+  });
+}
+
 async function describe(track, position) {
   if (!track?.id) return {状态:'暂无在播歌曲'};
-  const [lrc,background] = await Promise.all([
+  const [lrc,background,comments] = await Promise.all([
     bounded(lyrics(track.id),2600,null), bounded(facts(track.id),3600,{}),
+    bounded(hotComments(track.id),2500,[]),
   ]);
-  const result = {歌名:track.name,歌手:track.artist,专辑:track.album,网易云资料:background};
+  const result = {歌名:track.name,歌手:track.artist,专辑:track.album,网易云资料:background,热评线索:comments};
   const lines = lrc?.lines || [];
   if (Number.isFinite(position)) {
     result.播放秒数 = Math.floor(position);

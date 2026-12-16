@@ -4,6 +4,7 @@ test('each model request includes the current lyric and real song context',async
  const captures=[];
  const openai={apiKey:()=>'fake',baseUrl:()=>'http://test',chatModel:()=>'fake-model',supportsTemperature:()=>true};
  const stubs={
+  './prompts':require('../src/prompts'), './narration':require('../src/narration'),
   './state':{getLibraryStats:()=>({total:0}),getRecentPlays:()=>[],getMessages:()=>[]},
   './weather':{getCurrent:async()=>{throw Error('no key')}}, './account':{buildProfile:async()=>null},
   './song-context':{describe:async()=>({歌名:'X',当前歌词:'沙沙声的雨夜'})}, './openai':openai,
@@ -20,7 +21,7 @@ test('each model request includes the current lyric and real song context',async
  assert.ok(read('server.js').includes("setSongProvider(radio.now)"));
 });
 test('messages keep second timestamps; favorites call authenticated NetEase action and verify',()=>{
- assert.ok(read('src/state.js').includes('SELECT role, content, created_at FROM messages'));
+ assert.ok(read('src/state.js').includes('SELECT role, content, created_at, intro_play_id'));
  assert.ok(read('ncm-server/app.js').includes('like:String(liked)'));
  assert.ok(read('src/ncm.js').includes('actual === liked'));
  assert.ok(read('pwa/app.js').includes("toLocaleTimeString('zh-CN'"));

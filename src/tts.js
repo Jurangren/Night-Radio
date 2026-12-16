@@ -21,7 +21,7 @@ function dispatcher() {
   return _dispatcher;
 }
 
-async function synthesize(text) {
+async function synthesize(text, signal) {
   const model = openai.ttsModel();
   const voice = openai.ttsVoice();
   const format = openai.ttsFormat();
@@ -55,7 +55,7 @@ async function synthesize(text) {
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
   };
   const d = dispatcher();
   if (d) opts.dispatcher = d;

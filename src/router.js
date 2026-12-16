@@ -6,6 +6,8 @@ const state = require('./state');
 const tts = require('./tts');
 const openai = require('./openai');
 const settings = require('./settings');
+const prompts = require('./prompts');
+const narration = require('./narration');
 const scheduler = require('./scheduler');
 const covers = require('./covers');
 const radio = require('./radio');
@@ -60,6 +62,7 @@ function effectiveSettings() {
       ttsBaseUrl: openai.ttsBaseUrl(),
       ttsModel: openai.ttsModel(),
       ttsVoice: openai.ttsVoice(),
+      japaneseVoice: narration.enabled(),
       ttsFormat: openai.ttsFormat(),
       ttsSpeed: openai.ttsSpeed() ?? '',
       ttsInstructions: openai.ttsInstructions(),
@@ -74,6 +77,15 @@ function effectiveSettings() {
   };
 }
 
+router.get('/prompts', (req,res) => res.json(prompts.list()));
+router.put('/prompts/:id', (req,res) => {
+  try {
+    prompts.save(req.params.id,req.body?.text);
+    if (['intro','bilingual','persona','comments'].includes(req.params.id)) radio.refreshPreviewVoice();
+    res.json(prompts.list());
+  } catch (error) { res.status(400).json({error:error.message}); }
+});
+
 router.get('/settings', (req, res) => {
   try { res.json(effectiveSettings()); }
   catch (err) { res.status(500).json({ error: err.message }); }
@@ -82,7 +94,9 @@ router.get('/settings', (req, res) => {
 router.post('/settings', (req, res) => {
   try {
     const patch = req.body && typeof req.body === 'object' ? req.body : {};
+    const language = narration.enabled();
     settings.set(patch);
+    if (language !== narration.enabled()) radio.refreshPreviewVoice();
     // 热加载：清掉各模块里可能缓存的派生状态
     try { scheduler.reload?.(); } catch {}
     try { require('./radio').reload?.(); } catch {}
@@ -97,7 +111,9 @@ router.post('/settings', (req, res) => {
 // 重置设置（回到 .env）
 router.post('/settings/reset', (req, res) => {
   try {
+    const language = narration.enabled();
     settings.set(Object.fromEntries(settings.EDITABLE.map(k => [k, ''])));
+    if (language !== narration.enabled()) radio.refreshPreviewVoice();
     try { require('./radio').reload?.(); } catch {}
     res.json({ ok: true, ...effectiveSettings() });
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -216,6 +232,7 @@ router.post('/chat', async (req, res) => {
       if (!items.length) return res.status(503).json({error:'暂时连不上 DJ，本地曲库也没有匹配结果。'});
       response = { say:'DJ 暂时离线，已从本地曲库选歌。', play:[], fallback:'library' };
     }
+    const originalSay = response.say;
     const actions = response.actions || [];
     if (!Array.isArray(actions)) throw new QueueError('DJ 的排歌指令不完整');
     const ids = new Set(snapshot.queue.map(song=>song.id));
@@ -223,6 +240,10 @@ router.post('/chat', async (req, res) => {
       if (!a || [a.id,a.otherId].some(id=>id && !ids.has(String(id)))) throw new QueueError('请确认要调整的是待播歌曲');
     }
     items ??= await resolveNames(response.play || []);
+    if (!actions.length && (response.mix || /^我现在想听「.+」一点的感觉，给我排几首/.test(message))) {
+      items = await radio.mix(items,Math.max(4,Math.round((items.length || 8)/4)*4));
+      response.play = items.map(s=>`${s.name} - ${s.artist}`);
+    }
     const placement = items.length ? response.placement || 'next' : 'next';
     let change = { radio: radio.now(), queued: 0 };
     if (actions.length && snapshot.queue.map(t=>t.id).join(',') !== change.radio.queue.map(t=>t.id).join(',')) {
@@ -236,10 +257,12 @@ router.post('/chat', async (req, res) => {
     if (!response.say && actions.length) response.say = '已调整播出顺序。';
     const repliedAt = Math.floor(Date.now()/1000);
     state.addMessage('user',message,sentAt);
-    state.addMessage('assistant', response.say || '',repliedAt);
-    response.sentAt = sentAt;
-    response.repliedAt = repliedAt;
-    res.json({ ...response, items, ...change });
+    if (response.say !== originalSay) response.japanese = [];
+    const {japanese,...visible} = response;
+    visible.messageId = state.addMessage('assistant',response.say || '',repliedAt,japanese);
+    visible.sentAt = sentAt;
+    visible.repliedAt = repliedAt;
+    res.json({ ...visible, items, ...change });
   } catch (err) {
     res.status(err instanceof QueueError ? err.status : 500).json({error:err.message});
   }
@@ -247,11 +270,21 @@ router.post('/chat', async (req, res) => {
 
 // POST /api/tts — 按需合成语音（带磁盘缓存）
 router.post('/tts', async (req, res) => {
-  const text = String(req.body?.text || '').trim().slice(0, 600);
-  if (!text) return res.status(400).json({ error: 'text 必填' });
+  const raw = String(req.body?.text || '').trim();
+  if (!raw) return res.status(400).json({ error: 'text 必填' });
   try {
-    const audio = await tts.synthesize(text);
-    res.json({ audio });
+    const id = Number(req.body.messageId);
+    let lines = [];
+    if (narration.enabled()) {
+      if (Number.isSafeInteger(id) && id>0) lines = state.voiceLines(id);
+      // Old chat rows predating Japanese mode are translated here, then cached as audio.
+      if (!lines.length && raw.length <= 2400) lines = (await claude.spoken(raw, true)).japanese;
+    }
+    const controller = new AbortController();
+    res.once('close',()=>{ if (!res.writableEnded) controller.abort(); });
+    const spoken = lines.length ? lines : narration.split(raw);
+    const urls = await narration.synthesize(spoken,tts.synthesize,controller.signal);
+    res.json({audio:urls[0], urls, language:lines.length?'ja':'original'});
   } catch (err) {
     console.error('[/api/tts]', err.message);
     res.status(500).json({ error: err.message });
@@ -368,35 +401,14 @@ router.get('/stream/:id', async (req, res) => {
   }
 });
 
-// POST /api/recommend — 主动推荐 10 首歌 + DJ 播报
-router.post('/recommend', async (req, res) => {
+// Manual batches use the same verified pool as startup and automatic refills.
+router.post('/recommend', async (req,res) => {
   try {
-    const recent = state.getRecentPlays(30);
-    let response = { say: '', play: [], reason: '' };
-    let aiError = '';
-    try {
-      response = await claude.recommend(recent);
-    } catch (err) {
-      aiError = err.message;
-      console.warn('[/api/recommend] AI 不可用，改用本地曲库 / 每日推荐：', err.message);
-    }
-
-    // 不再等待 TTS：文本和歌单立即返回，语音由前端按需请求。
-    let items = await resolveNames(response.play || []);
-    let added;
-    if (!items.length) {
-      // AI 失败或没解析出歌：从本地曲库 / 网易云每日推荐补一批
-      items = await radio.fallbackBatch(10);
-      added = items.length;
-      if (!added) return res.status(503).json({ error: aiError || '暂时没有可播放的歌曲（本地曲库为空且网易云不可达）' });
-    } else added = radio.enqueue(items);
-    const payload = { ...response, items, queued: added, radio: radio.now() };
-    global.broadcast({ type: 'recommend', ...payload });
-    res.json(payload);
-  } catch (err) {
-    console.error('[/api/recommend]', err.message);
-    res.status(500).json({ error: err.message });
-  }
+    const items = await radio.fill({manual:true});
+    if (!items.length) return res.status(503).json({error:'暂时没有可用的新曲目'});
+    res.json({items,queued:items.length,discoveries:items.filter(s=>s.discovery).length,
+      play:items.map(s=>`${s.name} - ${s.artist}`),say:'',radio:radio.now()});
+  } catch (err) { res.status(500).json({error:err.message}); }
 });
 
 // POST /api/played — 记录播放

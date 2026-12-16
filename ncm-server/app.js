@@ -253,6 +253,16 @@ app.get('/lyric', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Similarity seeds are selected by the station from the user's current likes.
+app.get('/similar', async (req,res) => {
+  const id = String(req.query.id || '');
+  if (!/^\d+$/.test(id)) return res.sendStatus(400);
+  try {
+    const result = await ncmApi.simi_song({id,limit:20,cookie:getCookie()});
+    res.json({songs: result.body?.songs || []});
+  } catch { res.status(502).json({error:'相似歌曲暂不可用'}); }
+});
+
 // 每日推荐
 app.get('/recommend/songs', async (req, res) => {
   try {

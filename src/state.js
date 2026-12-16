@@ -36,12 +36,32 @@ db.exec(`
   );
 `);
 
+// Link an on-air note to one broadcast, not a song ID (replays get their own note).
+if (!db.pragma('table_info(messages)').some(c=>c.name==='intro_play_id')) {
+  db.exec('ALTER TABLE messages ADD COLUMN intro_play_id INTEGER');
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_intro_per_play ON messages(intro_play_id) WHERE intro_play_id IS NOT NULL');
+if (!db.pragma('table_info(messages)').some(c=>c.name==='japanese')) {
+  db.exec('ALTER TABLE messages ADD COLUMN japanese TEXT');
+}
+function voiceLines(messageId) {
+  const row = db.prepare("SELECT japanese FROM messages WHERE id=? AND role='assistant'").get(messageId);
+  return row?.japanese ? JSON.parse(row.japanese) : [];
+}
+function addIntro(playId, content, lines = []) {
+  db.prepare(`INSERT OR IGNORE INTO messages(role,content,intro_play_id,japanese) VALUES ('assistant',?,?,?)`).run(content,playId,JSON.stringify(lines));
+  return db.prepare(`SELECT role,content,created_at,intro_play_id, song_name,messages.id FROM messages
+    JOIN plays ON plays.id=messages.intro_play_id WHERE intro_play_id=?`).get(playId);
+}
+
 // 消息历史（最近 20 条）
 function getMessages(limit = 20) {
-  return db.prepare('SELECT role, content, created_at FROM messages ORDER BY id DESC LIMIT ?').all(limit).reverse();
+  return db.prepare(`SELECT role, content, created_at, intro_play_id, song_name,messages.id FROM messages
+    LEFT JOIN plays ON plays.id=messages.intro_play_id ORDER BY messages.id DESC LIMIT ?`).all(limit).reverse();
 }
-function addMessage(role, content, at = Math.floor(Date.now()/1000)) {
-  db.prepare('INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)').run(role, content, at);
+function addMessage(role, content, at = Math.floor(Date.now()/1000), lines = []) {
+  return db.prepare('INSERT INTO messages (role, content, created_at, japanese) VALUES (?, ?, ?, ?)')
+    .run(role, content, at, lines.length ? JSON.stringify(lines) : null).lastInsertRowid;
 }
 
 // Keep past rows intact. Only new broadcasts have exact segment boundaries.
@@ -138,7 +158,7 @@ function getLibraryStats() {
 }
 
 module.exports = {
-  getMessages, addMessage, addPlay, endPlay, getRecentPlays, playsOn, libraryItem,
+  getMessages, addMessage, addIntro, voiceLines, addPlay, endPlay, getRecentPlays, playsOn, libraryItem,
   getPref, setPref, setNowPlaying, getNowPlaying,
   searchLibrary, getRandomFromLibrary, getLibraryStats,
 };

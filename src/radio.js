@@ -8,7 +8,9 @@ const ncm = require('./ncm');
 const settings = require('./settings');
 const claude = require('./claude');
 const tts = require('./tts');
+const narration = require('./narration');
 const { resolveNames, toSec } = require('./resolve');
+const { buildMix } = require('./mix');
 
 const TICK_MS = 50;
 const PRELOAD_SECONDS = 20;
@@ -28,7 +30,7 @@ const E = {
   preview: null,
   cut: 0,
   backoff: 0,
-  filling: false,
+  filling: null,
   advancing: false,
   history: [],        // 已播出的歌（新的在前）
   timer: null,
@@ -56,6 +58,7 @@ function publicItem(it) {
     artist: it.artist || '',
     album: it.album || '',
     duration: toSec(it.duration),
+    ...(it.discovery ? {discovery:true} : {}),
   };
 }
 
@@ -142,14 +145,13 @@ async function fallbackItems(count = 8) {
   }
 }
 
-// 供路由层调用：AI 不可用时也能往队列里补一批
-async function fallbackBatch(count = 10) {
-  const items = await fallbackItems(count);
-  const before = E.queue.length;
-  pushItems(items.slice(0,count));
-  const added = E.queue.slice(before);
-  if (added.length) broadcastState();
-  return added;
+// Re-check exclusions after the asynchronous personalized lookups, before committing.
+async function mix(preferred = [], count = 12) {
+  let items;
+  try { items = await buildMix(preferred,knownIds,count); }
+  catch (err) { console.warn('[radio] 无法核对红心，降级到可用曲库：',err.message); }
+  if (items?.length) return items;
+  return (await fallbackItems(count)).slice(0,count);
 }
 
 async function aiRecommend(recent) {
@@ -167,56 +169,67 @@ async function aiRecommend(recent) {
   }
 }
 
-async function fill(opts = {}) {
-  if (E.filling) return 0;
-  E.filling = true;
-  try {
-    const recent = state.getRecentPlays(20).map(p => ({ song_name: p.song_name, artist: p.artist }));
-    let added = 0;
-
-    // 队列还很充足时不调用 AI，避免每批都白等网关超时；开播时的第一批强制问一次
-    const wantAI = Date.now() >= E.aiUntil && (opts.forceAI || E.queue.length < Math.max(8, MIN_QUEUE() * 2));
-    if (wantAI) {
-      const ai = await aiRecommend(recent);
-      if (ai.items.length) added = pushItems(ai.items);
-    } else if (Date.now() < E.aiUntil) {
-      const paused = Math.ceil((E.aiUntil - Date.now()) / 1000);
-      console.warn(`[radio] AI 网关刚失败过，${paused}s 内跳过 AI，直接用本地曲库补货`);
-    }
-    // AI 不够 / 失败 / 冷却中 → 本地曲库或每日推荐补足
-    if (added < Math.max(5, MIN_QUEUE())) {
-      added += pushItems(await fallbackItems(Math.max(10, MIN_QUEUE() * 2)));
-    }
-    if (added) broadcastState();
+// Startup, auto-refill and manual recommendations share one queue writer.
+async function fill({manual=false, startup=false} = {}) {
+  if (E.filling) return E.filling;
+  E.filling = (async()=>{
+    const wantAI = !startup && (manual || E.listeners > 0) && Date.now() >= E.aiUntil;
+    const preferred = wantAI ? (await aiRecommend(state.getRecentPlays(30))).items : [];
+    const items = await mix(preferred);
+    const before = E.queue.length;
+    pushItems(items);
+    const added = E.queue.slice(before);
+    if (added.length) broadcastState();
     return added;
-  } finally {
-    E.filling = false;
-  }
+  })();
+  try { return await E.filling; } finally { E.filling = null; }
 }
 
-// Prepare one voice track per slot. Neither generation nor TTS can delay music.
+// A prefetched note is private to its slot until it actually airs to a listener.
+function publishIntro(slot) {
+  if (slot !== E.seg || !E.listeners || !slot?.playId || !slot.note || slot.message) return;
+  slot.message = state.addIntro(slot.playId,slot.note,slot.japanese);
+  broadcastState();
+}
+
+function cancelIntro(slot) {
+  if (!slot?.introJob) return;
+  slot.introJob.abort();
+  slot.introJob = null;
+}
+
 function prepareIntro(slot) {
-  if (!slot || !speakEnabled() || slot.introJob || !claude.introduce) return;
-  const job = slot.introJob = {};
-  const valid = () => E.live && speakEnabled() && slot.introJob === job && (E.preview === slot || E.seg === slot);
-  const {name,artist,album} = slot.item;
+  if (!E.live || !E.listeners || !slot || slot.introJob || !claude.introduce) return;
+  publishIntro(slot);
+  if (slot.intro || (slot.note && !speakEnabled())) return;
+  const job = slot.introJob = new AbortController();
+  const valid = () => E.live && E.listeners > 0 && slot.introJob === job && (E.preview === slot || E.seg === slot);
+  const {name,artist} = slot.item;
   (async()=>{
-    let text;
-    try { text = await withTimeout(claude.introduce(slot.item),14000,'DJ 串场'); }
-    catch { /* the station keeps a factual fallback when the model is unavailable */ }
-    if (!valid()) return;
-    const period = ['深夜','清晨','上午','午后','傍晚','夜晚'][Math.floor(new Date().getHours()/4)];
-    text ||= `${period}的这一段，想给你留一点安静听歌的时间。一起听${artist || ''}的《${name}》${album ? `，收录于《${album}》` : ''}。`;
-    let url = '';
-    try { url = await tts.synthesize(text); } catch { console.warn('[radio] 串场合成失败，使用浏览器语音'); }
-    if (!valid()) return;
-    slot.introDone = Date.now();
-    if (!slot.startedAt || Date.now() - slot.startedAt < slot.dur*1000) slot.intro = {text, url, readyAt:Date.now()};
+    if (!slot.note) {
+      let note;
+      try { note = await claude.introduce(slot.item,AbortSignal.any([job.signal,AbortSignal.timeout(18000)])); }
+      catch { /* use only known facts when unavailable */ }
+      if (!valid()) return;
+      slot.note = note?.text || `这一段留给${artist || ''}的《${name}》。`;
+      slot.japanese = note?.japanese || [];
+      publishIntro(slot);
+    }
+    if (!valid() || !speakEnabled()) return;
+    let urls = [];
+    const lines = slot.japanese?.length ? slot.japanese : [slot.note];
+    try { urls = await narration.synthesize(lines,tts.synthesize,job.signal); }
+    catch { if (valid()) console.warn('[radio] 串场合成失败，使用浏览器语音'); }
+    if (!valid() || !speakEnabled()) return;
+    slot.intro = {text:slot.note, url:urls[0] || '', urls, readyAt:Date.now()};
     if (E.seg === slot) broadcastState();
-  })().catch(err=>{ slot.introDone = Date.now(); console.warn('[radio] 串场失败',err.message); });
+  })().catch(err=>console.warn('[radio] 串场失败',err.message)).finally(()=>{
+    if (slot.introJob === job) slot.introJob = null;
+  });
 }
 
 function discardPreview() {
+  cancelIntro(E.preview);
   if (E.preview?.primed) E.cut++;
   E.preview?.audio?.dispose();
   E.preview = null;
@@ -248,6 +261,7 @@ function prepareNext() {
 
 function install(seg, cut) {
   if (E.seg?.playId) state.endPlay(E.seg.playId);
+  cancelIntro(E.seg);
   E.seg?.audio?.dispose();
   E.seg = seg;
   if (cut) E.cut++;
@@ -258,6 +272,8 @@ function install(seg, cut) {
       E.history.length = Math.min(E.history.length,60);
     }
     announce();
+    publishIntro(seg);
+    prepareIntro(seg);
   } else broadcastState();
 }
 
@@ -266,7 +282,7 @@ async function advance(cut = false) {
   E.advancing = true;
   try {
     for (let attempt=0; attempt<4; attempt++) {
-      if (!E.queue.length && !cut && autoFillEnabled()) pushItems(await fallbackItems(10));
+      if (!E.queue.length && !cut && autoFillEnabled()) await fill({startup:true});
       if (!E.queue.length) break;
       const slot = prepareNext();
       await slot.ready;
@@ -304,7 +320,6 @@ function sweep() {
   }
   const remaining = seg ? seg.dur - (Date.now()-seg.startedAt)/1000 : 0;
   if (remaining <= 0) {
-    if (speakEnabled() && !seg.intro && seg.introJob && !seg.introDone) return;
     advance().catch(err => console.warn('[radio] advance',err.message));
   }
   else if (remaining <= PRELOAD_SECONDS) {
@@ -369,7 +384,8 @@ function now() {
     live: E.live,
     listeners: E.listeners,
     uptime: Math.floor((Date.now() - E.startedAt) / 1000),
-    say: seg?.intro?.text || '',
+    say: seg?.message?.content || '',
+    introMessage: seg?.message || null,
     intro: speakEnabled() ? seg?.intro || null : null,
     queue: E.queue.map(publicItem),
     station: E.startedAt,
@@ -401,12 +417,20 @@ function join(req, res) {
   });
   res.flushHeaders?.();
   E.listeners++;
+  if (E.listeners === 1) {
+    prepareIntro(E.seg);
+    prepareIntro(E.preview);
+  }
   const preview = { slot:null, sent:0, next: () => E.preview };
   const client = { preview, closed: false, servedSeg: null, controller: new AbortController() };
   res.on('close', () => {
     client.closed = true;
     client.controller.abort();
     E.listeners = Math.max(0, E.listeners - 1);
+    if (!E.listeners) {
+      cancelIntro(E.seg);
+      cancelIntro(E.preview);
+    }
   });
   pump(client, res).catch(err => {
     console.warn('[radio] pump', err.message);
@@ -440,15 +464,10 @@ function start() {
   E.startedAt = Date.now();
   E.timer = setInterval(sweep, TICK_MS);
   E.backoff = Date.now()+30000;
-  // 先使用本地曲库或每日推荐开播，不等 AI；
-  // 然后后台再问一次 AI，让 DJ 的选歌和播报词进入下一段。
-  (async () => {
-    const quick = pushItems(await fallbackItems(10));
+  fill({startup:true}).then(items=>{
     E.backoff = 0;
-    if (quick) advance().catch(err => console.warn('[radio] 开播失败', err.message));
-    // 后台请求下一批，串场则跟随实际队首生成。
-    fill({ forceAI: true }).catch(err => console.warn('[radio] 后台问 AI 失败', err.message));
-  })().catch(err => console.warn('[radio] 启动失败', err.message));
+    if (items.length && !E.seg && !E.advancing) return advance();
+  }).catch(err=>console.warn('[radio] 启动失败',err.message));
   console.log('[Radio] 电台已开播（服务端自主播放）');
 }
 
@@ -456,19 +475,25 @@ function stop() {
   E.live = false;
   if (E.seg?.playId) state.endPlay(E.seg.playId);
   discardPreview();
+  cancelIntro(E.seg);
   E.seg?.audio?.dispose();
   if (E.timer) clearInterval(E.timer);
   E.timer = null;
 }
 
 // 设置热加载后调用：比如刚打开了语音播报，下一段就可以用上
+function refreshPreviewVoice() {
+  const slot = E.preview;
+  if (!slot) return;
+  cancelIntro(slot);
+  slot.note = slot.intro = slot.japanese = null;
+  prepareIntro(slot);
+}
 function reload() {
-  if (!speakEnabled()) {
-    for (const slot of [E.seg,E.preview]) if (slot) slot.introJob = slot.intro = null;
-  } else prepareIntro(E.preview);
-  broadcastState();
   if (!E.advancing && E.preview && E.preview.quality !== quality()) discardPreview();
+  if (speakEnabled()) prepareIntro(E.preview);
+  broadcastState();
   if (autoFillEnabled() && E.live && E.queue.length < MIN_QUEUE()) fill().catch(() => {});
 }
 
-module.exports = { start, stop, join, now, control, enqueue, fill, fallbackBatch, advance, reload, isLive: () => E.live };
+module.exports = { start, stop, join, now, control, enqueue, fill, mix, advance, reload, refreshPreviewVoice, hasListeners: () => E.listeners > 0, isLive: () => E.live };

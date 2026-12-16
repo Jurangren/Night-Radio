@@ -10,7 +10,7 @@
 <link rel="icon" href="/assets/night.svg">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=15">
+<link rel="stylesheet" href="/style.css?v=19">
 </head>
 <body>
 
@@ -40,15 +40,14 @@
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
   <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v3m6 3 2-2m-8 8 3-4"/></symbol>
-  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.5 5.7a5.4 5.4 0 0 0-7.7 0l-.8.9-.8-.9a5.45 5.45 0 0 0-7.7 7.7L12 21l8.5-7.6a5.4 5.4 0 0 0 0-7.7Z"/></symbol>
 
 </svg>
 <canvas id="night" aria-hidden="true"></canvas>
 <header class="head">
-  <button type="button" class="icon-btn" id="btnMenu" aria-label="导航与音量" aria-expanded="false" aria-controls="dock"><svg class="ic"><use href="#i-menu"/></svg></button>
+  <button type="button" id="edgeGrip" aria-label="导航与音量" aria-expanded="false" aria-controls="dock"></button>
   <div id="dock">
-  <nav class="nav"  <nav class="nav" id="drawer" aria-label="主导航">
+  <nav class="nav" id="drawer" aria-label="主导航">
     <a href="#/" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>电台</a>
     <a href="#/library"><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg>曲库</a>
     <a href="#/timeline"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>时间轴</a>
@@ -125,8 +124,8 @@
       <div id="lyricsLines"></div>
     </section>
     <section class="dj" id="paneDj">
-      <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>DJ 对话</h2>
-        <button id="autoVoice" aria-pressed="true" title="自动朗读新的 DJ 回复"><svg class="ic" aria-hidden="true"><use href="#i-volume-2"/></svg><span>自动朗读</span></button>
+      <header class="panel-head">
+        <button id="autoVoice" class="icon-btn" aria-pressed="true" aria-label="自动朗读已开启，点击关闭" title="自动朗读已开启，点击关闭"><svg class="ic" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
         <button class="enlarge" aria-label="展开 DJ 对话"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
       </header>
       <div id="djLog" role="log" aria-label="与 DJ 的对话"></div>
@@ -216,16 +215,19 @@
   <header class="page-head">
     <button type="button" class="icon-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
     <span class="page-title"><svg class="ic"><use href="#i-sliders"/></svg>设置</span>
+    <button id="openPrompts" class="ghost-btn" type="button" aria-haspopup="dialog"><svg class="ic"><use href="#i-sparkles"/></svg>编辑提示词</button>
   </header>
   <div class="page-body">
     <div class="card">
       <h3><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>收听偏好</h3>
+      <label class="row"><span>日语配音<small>页面只显示中文，DJ 点评与聊天逐句用日语朗读</small></span><input type="checkbox" id="setJapanese" role="switch"></label>
       <label class="row"><span>对话自动朗读<small>在本机朗读新的 DJ 回复，直播音量自动降低</small></span><input type="checkbox" id="setVoice" role="switch"></label>
       <label class="row"><span>朗读时降低音乐音量<small>适用于 DJ 串场和聊天朗读，仅本机生效</small></span><input type="checkbox" id="duckEnabled" role="switch"></label>
       <label class="row"><span>降低幅度<small id="duckAmountLabel"></small></span><input type="range" id="duckAmount" min="0" max="100" step="1"></label>
-      <label class="row"><span>每首歌的 DJ 串场<small>换歌时介绍歌曲背景与选曲理由</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
+      <label class="row"><span>DJ 点评语音<small>有人收听时生成点评，关闭语音仍可在对话中阅读</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
       <label class="row"><span>自动续播<small>队列不足时，让 DJ 自动补充歌曲</small></span><input type="checkbox" id="setAuto" role="switch" checked></label>
-      <div class="row static"><span>音量<small id="setVolVal">62</small></span><input type="range" id="setVol" min="0" max="100" step="1" value="62"></div>
+      <div class="row static"><span>总音量 <small>音乐与 TTS 共用的本机主音量</small></span><input type="range" id="setVol" min="0" max="100" step="1" value="62" aria-label="总音量"><b id="setVolVal">62%</b></div>
+      <div class="row static"><span>TTS 音量 <small>单独调节 DJ 串场与聊天朗读，叠加在总音量之上，不影响音乐</small></span><input type="range" id="setTtsVol" min="0" max="100" step="1" value="100" aria-label="TTS 音量"><b id="setTtsVolVal">100%</b></div>
     </div>
 
     <div class="card">
@@ -320,10 +322,25 @@
   </div>
 </section>
 
+<dialog id="promptDialog" aria-labelledby="promptHeading">
+  <form id="promptForm">
+    <header><h2 id="promptHeading">DJ 提示词</h2><button type="button" id="closePrompts" class="icon-btn" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+    <div class="prompt-content">
+      <nav id="promptTypes" aria-label="提示词类型"></nav>
+      <div class="prompt-editor">
+        <label for="promptText" id="promptName"></label>
+        <p>只修改当前类型。歌曲资料与实时信息由电台自动补充。</p>
+        <textarea id="promptText" maxlength="12000" spellcheck="false"></textarea>
+        <div id="promptStatus" role="status"></div>
+        <footer><button type="button" id="defaultPrompt" class="ghost-btn">恢复默认</button><button type="submit" class="ghost-btn" id="savePrompt">保存提示词</button></footer>
+      </div>
+    </div>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status"></div>
-<script src="/landscape.js?v=15"></script>
-<script src="/receiver.js?v=15"></script>
-<script src="/timeline.js?v=15"></script>
-<script src="/app.js?v=15"></script>
+<script src="/landscape.js?v=19"></script>
+<script src="/receiver.js?v=19"></script>
+<script src="/timeline.js?v=19"></script>
+<script src="/app.js?v=19"></script>
 </body>
 </html>

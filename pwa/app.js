@@ -5,6 +5,7 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+const paintRange = (el) => { const pct = Math.min(100, Math.max(0, Number(el?.value) || 0)); el?.style?.setProperty('--music-progress', `${pct}%`); };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const fmt = (sec) => {
@@ -40,6 +41,7 @@ const S = {
   coverPending: new Set(),
   coverMiss: new Map(),  // id -> 失败时间（60s 内不重复请求）
   volume: clamp(ls.get('vol', 0.62), 0, 1),
+  ttsVolume: clamp(ls.get('ttsVol', 1), 0, 1),
   qtab: 'queue',
   qfilter: '',
   focus: '',
@@ -64,7 +66,7 @@ const S = {
   queueSig: '',
 };
 
-const receiver = createReceiver({ $, api, ls, toast, volume: () => S.volume });
+const receiver = createReceiver({ $, api, ls, toast, volume: () => S.volume, voiceVolume: () => S.volume * S.ttsVolume });
 const icon = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 /* ================= 渲染：当前播放 ================= */
@@ -182,7 +184,7 @@ function rowHtml(item, i, { selected = false, num = null, editable = false } = {
     <button type="button" class="q-row" ${selected ? 'aria-current="true"' : ''} data-qid="${esc(item.id || '')}" title="${hint} · ${esc(item.name || '')}">
       <span class="q-num">${selected ? '<span class="bars"><i></i><i></i><i></i><i></i></span>' : String(num ?? i+1).padStart(2,'0')}</span>
       <span class="q-thumb">${url ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<svg class="ic"><use href="#i-disc"/></svg>'}</span>
-      <span class="q-copy"><strong>${esc(item.name || '—')}</strong><small>${esc(item.artist || '—')}</small></span>
+      <span class="q-copy"><strong>${esc(item.name || '—')}</strong><small>${item.discovery ? '<span class="discovery">新发现</span>' : ''}${esc(item.artist || '—')}</small></span>
       <span class="q-duration">${length ? fmt(length) : '–:––'}</span>
     </button>
     ${editable && !selected ? `<button class="jump" data-now="${esc(item.id)}" title="立即切到这首" aria-label="立即切到 ${esc(item.name)}">${icon('skip')}</button>` : ''}
@@ -206,7 +208,7 @@ function renderQueue() {
 
   // 内容签名没变就不重写 DOM（否则每秒轮询会打断滚动与点击）
   const sig = (isHist ? 'h|' : 'q|') + q + '|' + rows.map(({ item, i }) =>
-    [item.id, item.name, item.artist, item.duration, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
+    [item.id, item.name, item.artist, item.duration, item.discovery, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
   ).join('|');
   if (sig !== S.queueSig) {
     S.queueSig = sig;
@@ -339,10 +341,11 @@ function syncLyrics() {
 /* ================= DJ 对话 ================= */
 function bubble(m) {
   const mine = m.role === 'user';
+  const label = m.intro_play_id ? `<div class="broadcast-label">${icon('radio')}<span>开场点评 · ${esc(m.song_name)}</span></div>` : '';
   const date = new Date((m.created_at || Date.now()/1000)*1000);
   const time = m.busy ? '' : `<time datetime="${date.toISOString()}" title="${date.toLocaleString('zh-CN')}">${date.toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time>`;
-  const avatar = `<button class="avatar" type="button" data-voice="idle" title="朗读这条回复" aria-label="朗读这条回复">${icon('volume-2')}</button>`;
-  return `<div class="bubble${mine ? ' me' : ''}">${mine || m.busy ? '' : avatar}<div class="message-wrap"><div class="message">${esc(String(m.content || '').trim())}</div>${time}</div></div>`;
+  const avatar = `<button class="avatar" type="button" data-message-id="${esc(m.id || '')}" data-voice="idle" title="朗读这条回复" aria-label="朗读这条回复">${icon('volume-2')}</button>`;
+  return `<div class="bubble${mine ? ' me' : label ? ' on-air' : ''}">${mine || m.busy ? '' : avatar}<div class="message-wrap">${label}<div class="message">${esc(String(m.content || '').trim())}</div>${time}</div></div>`;
 }
 
 function renderDj() {
@@ -352,7 +355,7 @@ function renderDj() {
   if (S.historyStart) {
     parts.unshift('<button class="earlier" type="button"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>查看更早的对话</button>');
   }
-  if (!parts.length) parts.push(bubble({ content: S.state?.say || '想听什么？告诉我一首歌，或选一种心情。' }));
+  if (!parts.length) parts.push(bubble({ content: '想听什么？告诉我一首歌，或选一种心情。' }));
   if (S.chatBusy) parts.push(bubble({ content: '正在想…',busy:true }));
   box.innerHTML = parts.join('');
   $('#askForm button').disabled = S.chatBusy;
@@ -381,7 +384,7 @@ async function sendChat(text) {
     readReply = !!data.say;
     const items = Array.isArray(data.items) ? data.items : [];
     outgoing.created_at = data.sentAt || outgoing.created_at;
-    if (data.say) S.messages.push({ role: 'assistant', content: data.say, created_at:data.repliedAt || Date.now()/1000 });
+    if (data.say) S.messages.push({id:data.messageId, role: 'assistant', content: data.say, created_at:data.repliedAt || Date.now()/1000 });
     else if (items.length) S.messages.push({ role: 'assistant', created_at:Date.now()/1000, content: `已经把 ${items.length} 首排进下一轮了。` });
     if (data.radio) applyState(data.radio);
     const count = data.queued ?? items.length;
@@ -397,12 +400,31 @@ async function sendChat(text) {
   }
 }
 
+function receiveIntro(message) {
+  if (!message?.intro_play_id || S.messages.some(m=>m.intro_play_id===message.intro_play_id)) return;
+  const box = $('#djLog');
+  const follow = !S.readingHistory || box.scrollHeight - box.scrollTop - box.clientHeight < 65;
+  const first = !S.messages.length;
+  S.messages.push(message);
+  // Keep existing replay controls and any pending chat request alive.
+  if (first) renderDj();
+  else {
+    const waiting = S.chatBusy && box.lastElementChild;
+    if (waiting) waiting.insertAdjacentHTML('beforebegin',bubble(message));
+    else box.insertAdjacentHTML('beforeend',bubble(message));
+    if (follow) box.scrollTo({top:box.scrollHeight,behavior:motion.matches?'instant':'smooth'});
+  }
+  if (S.page === 'log') loadLog();
+}
+
 async function loadMessages() {
   try {
     const rows = await api('/api/messages?limit=40');
-    if (!S.chatBusy && !S.messages.length && Array.isArray(rows) && rows.length) {
-      S.historyStart = Math.max(0, rows.findLastIndex(m => m.role === 'user'));
-      S.messages = rows;
+    if (!S.chatBusy && S.messages.every(m=>m.intro_play_id) && Array.isArray(rows)) {
+      const seen = new Set(rows.map(m=>m.intro_play_id));
+      S.messages = rows.concat(S.messages.filter(m=>!seen.has(m.intro_play_id)));
+      const lastUser = S.messages.findLastIndex(m=>m.role==='user');
+      S.historyStart = Math.max(0,lastUser,S.messages.length-8);
     }
   } catch {}
 }
@@ -417,13 +439,12 @@ function applyState(st) {
   if (S.state && t && t < S.state.serverTime) return;
   if (S.state && st.station === S.state.station && st.seq <= S.state.seq) return;
   if (S.state && (S.state.station !== st.station || S.state.cut !== st.cut)) receiver.retune();
-  const changedSay = S.state?.say !== st.say;
   const introKey = JSON.stringify(st.intro);
   S.state = st;
   if (introKey !== S.introKey) { S.introKey = introKey; receiver.syncIntro(st); }
   updatePosition(st);
   if (favorite.id !== st.track?.id) refreshFavorite();
-  if (changedSay && !S.messages.length) renderDj();
+  receiveIntro(st.introMessage);
   S.stateAt = Date.now();
   S.queued = Array.isArray(st.queue) ? st.queue : [];
   const trackId = st.status === 'playing' && st.track ? String(st.track.id) : '';
@@ -536,7 +557,7 @@ function openPage(page, fromHash = false) {
 function closeDrawer() {
   S.drawOpen = false;
   $('.head').classList.remove('open');
-  $('#btnMenu').setAttribute('aria-expanded', 'false');
+  $('#edgeGrip').setAttribute('aria-expanded', 'false');
 }
 
 /* ================= 曲库 ================= */
@@ -615,9 +636,68 @@ const QUALITY = [
   ['standard', '128K'],
 ];
 
+function bindPrompts() {
+  const dialog = $('#promptDialog'), text = $('#promptText'), status = $('#promptStatus');
+  const types = $('#promptTypes'), submit = $('#savePrompt');
+  let entries = [], current, busy = false;
+  const discard = () => !current || current.text === text.value || confirm('放弃这次未保存的修改？');
+  function choose(id) {
+    current = entries.find(row=>row.id===id);
+    $('#promptName').textContent = current.name;
+    text.value = current.text;
+    status.textContent = current.text === current.defaultText ? '使用默认提示词' : '使用自定义提示词';
+    for (const btn of types.children) {
+      const row = entries.find(r=>r.id===btn.dataset.type);
+      btn.setAttribute('aria-pressed',String(row === current));
+      btn.classList.toggle('modified',row.text !== row.defaultText);
+    }
+  }
+  $('#openPrompts').onclick = async e=>{
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      entries = await api('/api/prompts');
+      types.innerHTML = entries.map(row=>`<button type="button" data-type="${esc(row.id)}">${esc(row.name)}</button>`).join('');
+      choose(entries[0].id);
+      dialog.showModal();
+    } catch (error) { toast('无法打开提示词：'+error.message); }
+    finally { btn.disabled = false; }
+  };
+  types.onclick = e=>{
+    const id = e.target.closest('[data-type]')?.dataset.type;
+    if (id && !busy && current.id!==id && discard()) choose(id);
+  };
+  dialog.oncancel = e=>{ if (busy || !discard()) e.preventDefault(); };
+  $('#closePrompts').onclick = ()=>{ if (!busy && discard()) dialog.close(); };
+  text.oninput = ()=>{ status.textContent = `${text.value.length} / 12000 · 尚未保存`; };
+  $('#defaultPrompt').onclick = ()=>{
+    if (busy) return;
+    text.value = current.defaultText;
+    status.textContent = '已载入默认内容，点击保存后生效';
+  };
+  $('#promptForm').onsubmit = async e=>{
+    e.preventDefault();
+    if (busy) return;
+    busy = submit.disabled = text.readOnly = true;
+    try {
+      entries = await api('/api/prompts/'+current.id,{method:'PUT',body:{text:text.value}});
+      choose(current.id);
+      status.textContent = '已保存，下次生成时生效';
+    } catch (error) { status.textContent = '保存失败：'+error.message; }
+    finally { busy = submit.disabled = text.readOnly = false; }
+  };
+}
+
+let settingsRevision = 0, settingsQueue = Promise.resolve(), settingsLoad = 0;
+
 async function loadSettings() {
+  const load = ++settingsLoad;
+  // Never let an earlier GET overwrite a switch that was saved just after the page opened.
+  await settingsQueue;
+  const revision = settingsRevision;
   try {
     const data = await api('/api/settings');
+    if (revision !== settingsRevision || settingsLoad !== load) return;
     S.settings = data;
     const eff = data.effective || {};
     const saved = data.saved || {};
@@ -645,12 +725,16 @@ async function loadSettings() {
     S.speak = eff.speak !== false;
     S.auto = eff.autoFill !== false;
     check('#setSpeak', S.speak);
+    check('#setJapanese', eff.japaneseVoice);
     check('#setAuto', S.auto);
     check('#autoSwitch', S.auto);
     const minEl = $('#autoMin');
     if (minEl) minEl.textContent = String(eff.autoFillMin || 4);
     set('#setVol', Math.round(S.volume * 100));
     $('#setVolVal').textContent = `${Math.round(S.volume * 100)}%`;
+    set('#setTtsVol', Math.round(S.ttsVolume * 100));
+    $('#setTtsVolVal').textContent = `${Math.round(S.ttsVolume * 100)}%`;
+    paintRange($('#setVol')); paintRange($('#setTtsVol'));
     if (S.stats) {
       $('#setLib').textContent = Number(S.stats.total || 0).toLocaleString('en-US');
       $('#setPlays').textContent = Number(S.stats.plays || 0).toLocaleString('en-US');
@@ -667,10 +751,17 @@ async function loadSettings() {
 }
 
 async function saveSettingPatch(patch, okMsg) {
-  const data = await api('/api/settings', { method: 'POST', body: patch });
-  S.settings = data;
-  if (okMsg) toast(okMsg);
-  return data;
+  // Serialize POSTs and reloads so responses cannot arrive out of order (e.g. toggling Japanese then Save).
+  const run = async () => {
+    const data = await api('/api/settings', { method: 'POST', body: patch });
+    settingsRevision++;
+    S.settings = data;
+    if (okMsg) toast(okMsg);
+    return data;
+  };
+  const pending = settingsQueue.then(run, run);
+  settingsQueue = pending.catch(() => {});
+  return pending;
 }
 
 async function saveSettings() {
@@ -686,6 +777,7 @@ async function saveSettings() {
     ttsInstructions: $('#setTtsInstr')?.value || '',
     autoFillMin: $('#setFillMin')?.value || '',
     speak: !!$('#setSpeak')?.checked,
+    japaneseVoice: $('#setJapanese').checked,
     autoFill: !!$('#setAuto')?.checked,
   };
   // 只把有输入的 key 覆盖进去（留空 = 不改 / 用 .env）
@@ -705,9 +797,18 @@ async function saveSettings() {
 
 async function resetSettings() {
   try {
-    await api('/api/settings/reset', { method: 'POST', body: {} });
+    let resetting = true;
+    while (resetting) {
+      resetting = false;
+      const p = settingsQueue.then(async () => {
+        const data = await api('/api/settings/reset', { method: 'POST', body: {} });
+        settingsRevision++; S.settings = data;
+      });
+      settingsQueue = p.catch(() => {});
+      await p;
+    }
     toast('已恢复 .env 配置');
-    loadSettings();
+    await loadSettings();
   } catch (e) { toast(`重置失败：${e.message}`); }
 }
 
@@ -841,20 +942,36 @@ const {localDay, loadTimeline, bindTimeline} = createTimeline({$, api, esc});
 
 function bindSleeve() {
   const sleeve = $('#coverBtn');
+  let pending;
+  function reset() {
+    cancelAnimationFrame(pending);
+    sleeve.removeAttribute('style');
+    sleeve.classList.remove('tilted');
+  }
   sleeve.addEventListener('pointermove', e => {
     if (motion.matches || e.pointerType === 'touch') return;
-    const r = sleeve.getBoundingClientRect();
-    const x = (e.clientX-r.left)/r.width-.5, y = (e.clientY-r.top)/r.height-.5;
-    sleeve.style.setProperty('--tilt',`rotateX(${-y*15}deg) rotateY(${x*16}deg)`);
-    sleeve.style.setProperty('--light',`${(x+.5)*100}% ${(y+.5)*100}%`);
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(()=>{
+      const r = sleeve.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const x = clamp((e.clientX-r.left)/r.width,0,1) - .5;
+      const y = clamp((e.clientY-r.top)/r.height,0,1) - .5;
+      sleeve.classList.add('tilted');
+      sleeve.style.setProperty('--tilt',`rotateX(${-y*25}deg) rotateY(${x*26}deg) translateZ(13px)`);
+      sleeve.style.setProperty('--light',`${(x+.5)*100}% ${(y+.5)*100}%`);
+      sleeve.style.setProperty('--shade',`${-x*30}px ${24-y*30}px`);
+    });
   });
-  sleeve.addEventListener('pointerleave',()=>sleeve.removeAttribute('style'));
+  sleeve.addEventListener('pointerleave',reset);
+  sleeve.addEventListener('pointercancel',reset);
+  window.addEventListener('blur',reset);
 }
 
 /* ================= 事件绑定 ================= */
 function bind() {
   bindSleeve();
   bindTimeline();
+  bindPrompts();
   window.addEventListener('resize', updateNav);
   new ResizeObserver(() => { S.lyricAt = -1; syncLyrics(); }).observe($('#lyricsLines'));
   $('#coverBtn').onclick = () => focusPanel('paneLyrics');
@@ -909,7 +1026,7 @@ function bind() {
       const data = await api('/api/recommend', { method: 'POST', body: {} });
       if (data.radio) applyState(data.radio);
       const n = data.queued ?? data.items?.length;
-      toast(n ? `已排入 ${n} 首` : '已更新队列');
+      toast(n ? `已排入 ${n} 首${data.discoveries ? ` · 其中 ${data.discoveries} 首新发现` : ''}` : '已更新队列');
       refreshState();
     } catch (e) { toast(`补歌失败：${e.message}`); }
     finally { btn.disabled = false; $('span', btn).textContent = '再排一批'; }
@@ -938,23 +1055,36 @@ function bind() {
     $('#volRange').value = String(S.volume);
     $('#volRange').style.setProperty('--music-progress', `${pct}%`);
     $('#setVol').value = pct;
-    $('#setVol').style.setProperty('--music-progress', `${pct}%`);
+    paintRange($('#setVol'));
     const svv = $('#setVolVal'); if (svv) svv.textContent = `${pct}%`;
     $('#volIcon').setAttribute('href', S.volume === 0 ? '#i-volume-x' : '#i-volume-2');
     $('#muteBtn').title = S.volume === 0 ? '取消静音' : '静音';
     $('#muteBtn').setAttribute('aria-label', $('#muteBtn').title);
   };
   setVol(S.volume);
+  // TTS is relative to master. Keeping this separate lets DJ speech stay audible in quiet music.
+  const setTtsVol = (v) => {
+    S.ttsVolume = clamp(v, 0, 1);
+    ls.set('ttsVol', S.ttsVolume);
+    receiver.mix();
+    const pct = Math.round(S.ttsVolume * 100);
+    const range = $('#setTtsVol'); if (!range) return;
+    range.value = pct; paintRange(range);
+    $('#setTtsVolVal').textContent = `${pct}%`;
+  };
+  setTtsVol(S.ttsVolume);
+  $('#setTtsVol').addEventListener('input', (e) => setTtsVol(Number(e.target.value) / 100));
   $('#volRange').addEventListener('input', (e) => setVol(Number(e.target.value)));
   $('#muteBtn').addEventListener('click', () => {
     if (S.volume > 0) { S.lastVol = S.volume; setVol(0); } else setVol(S.lastVol || 0.62);
   });
 
   // 更多菜单
-  $('#btnMenu').addEventListener('click', () => {
+  $('#edgeGrip').addEventListener('click', e => {
+    if (e.pointerType === 'mouse') return;
     S.drawOpen = !S.drawOpen;
     $('.head').classList.toggle('open', S.drawOpen);
-    $('#btnMenu').setAttribute('aria-expanded', String(S.drawOpen));
+    $('#edgeGrip').setAttribute('aria-expanded', String(S.drawOpen));
   });
   document.addEventListener('click', e => {
     if (!e.target.closest('.timer')) receiver.toggleTimer(false);
@@ -974,6 +1104,7 @@ function bind() {
     const box = e.currentTarget;
     const distance = box.scrollHeight - box.scrollTop;
     S.historyStart = 0;
+    S.readingHistory = true;
     renderDj();
     box.scrollTop = box.scrollHeight - distance - box.clientHeight / 2;
   });
@@ -1013,6 +1144,18 @@ function bind() {
     await Promise.all([loadStats(), loadHistory(), refreshState()]);
     toast('数据已刷新');
   });
+  $('#setJapanese').addEventListener('change', async e=>{
+    const control = e.currentTarget;
+    const wanted = control.checked;
+    control.disabled = true;
+    try {
+      const saved = await saveSettingPatch({japaneseVoice:wanted},wanted ? '已开启中文显示、日语配音' : '已恢复原文朗读');
+      // A stale backend silently ignores new fields and echoes false. Tell the truth instead of pretending to save.
+      if (saved?.effective?.japaneseVoice !== wanted) throw new Error('后台未生效：请确认已重启电台服务后重试');
+      control.checked = wanted;
+    } catch(error) { control.checked = !wanted; toast(error.message); }
+    finally { control.disabled = false; }
+  });
   $('#setSpeak').addEventListener('change', async (e) => {
     const v = e.target.checked;
     const prev = S.speak;
@@ -1045,6 +1188,8 @@ function bind() {
 
   // 键盘
   document.addEventListener('keydown', (e) => {
+    // Native dialog handles its own Escape (including unsaved-prompt confirmation).
+    if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape') {
       if (!$('#sleepOptions').hidden) receiver.toggleTimer(false);
       else if (S.drawOpen) closeDrawer();

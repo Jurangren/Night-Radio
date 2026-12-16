@@ -17,6 +17,7 @@ const DEFAULTS = {
   ttsApiKey: '',
   ttsModel: '',
   ttsVoice: '',
+  japaneseVoice: false,
   ttsFormat: '',
   ttsSpeed: '',
   ttsInstructions: '',
@@ -43,10 +44,8 @@ function read() {
 }
 
 function write(cfg) {
+  fs.writeFileSync(FILE, JSON.stringify(cfg, null, 2), 'utf8');
   _cache = cfg;
-  try { fs.writeFileSync(FILE, JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) {
-    console.warn('[settings] 写入失败：', e.message);
-  }
 }
 
 function all() {
@@ -77,9 +76,17 @@ function set(patch = {}) {
   return all();
 }
 
+function setPrompt(id, text) {
+  const cfg = read();
+  const promptOverrides = {...cfg.promptOverrides};
+  if (text == null) delete promptOverrides[id];
+  else promptOverrides[id] = text;
+  write({...cfg,promptOverrides});
+}
+
 function reload() {
   _cache = null;
   return read();
 }
 
-module.exports = { all, get, set, reload, EDITABLE, DEFAULTS, FILE };
+module.exports = { all, get, set, setPrompt, reload, EDITABLE, DEFAULTS, FILE };

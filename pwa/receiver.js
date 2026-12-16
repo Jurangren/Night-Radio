@@ -1,5 +1,5 @@
 // Receiver state is local. Never stop or pause the shared station when a listener leaves.
-function createReceiver({ $, api, ls, toast, volume }) {
+function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   const stream = new Audio();
   stream.preload = 'none';
   let state = 'off', generation = 0, retry, ramp, until = 0;
@@ -39,8 +39,8 @@ function createReceiver({ $, api, ls, toast, volume }) {
 
   function mix() {
     stream.volume = volume() * level * duck;
-    if (voice) voice.audio.volume = volume();
-    if (introAudio) introAudio.volume = volume() * level;
+    if (voice) voice.audio.volume = voiceVolume();
+    if (introAudio) introAudio.volume = voiceVolume() * level;
   }
   function fade(to, duration, done) {
     clearInterval(ramp);
@@ -186,7 +186,7 @@ function createReceiver({ $, api, ls, toast, volume }) {
   function browserVoice(text) {
     if (!('speechSynthesis' in window)) { toast('本次 DJ 语音暂不可用'); return; }
     const utterance = speech = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'zh-CN'; utterance.volume = volume();
+    utterance.lang = 'zh-CN'; utterance.volume = voiceVolume();
     utterance.onstart = () => { if (speech === utterance) duckTo(true); };
     utterance.onend = utterance.onerror = () => {
       if (speech === utterance) { speech = null; duckTo(false); }
@@ -197,16 +197,23 @@ function createReceiver({ $, api, ls, toast, volume }) {
     if (!intro || intro.key === lastIntro || voice || state !== 'on' || Date.now()>intro.expires) return;
     lastIntro = intro.key;
     const {url,text} = intro;
-    if (!url) return browserVoice(text);
+    const urls = intro.urls?.length ? [...intro.urls] : url ? [url] : [];
+    if (!urls.length) return browserVoice(text);
     const a = introAudio = new Audio();
     a.onplaying = () => { if (a===introAudio) duckTo(true); };
-    a.onended = () => { if (a===introAudio) stopIntro(); };
-    a.onerror = () => {
+    const fail = () => {
       if (a!==introAudio) return;
       stopIntro(); browserVoice(text);
     };
-    a.src = url; mix();
-    a.play().catch(()=>{if (a===introAudio) a.onerror();});
+    const next = () => {
+      if (a !== introAudio) return;
+      if (!urls.length) return stopIntro();
+      a.src = urls.shift(); mix();
+      a.play().catch(fail);
+    };
+    a.onended = next;
+    a.onerror = fail;
+    next();
   }
   function syncIntro(st) {
     const key = `${st.station}:${st.startedAt}:${st.track?.id}`;
@@ -219,9 +226,12 @@ function createReceiver({ $, api, ls, toast, volume }) {
   // Read replies privately, not over the broadcast. Invalidate late synthesis on stop/replay.
   function auto(value) {
     automatic = value;
-    $('#autoVoice').setAttribute('aria-pressed',String(value));
-    $('#autoVoice use').setAttribute('href',value ? '#i-volume-2' : '#i-volume-x');
-    $('#autoVoice span').textContent = value ? '自动朗读' : '朗读已关';
+    const voiceBtn = $('#autoVoice');
+    voiceBtn.setAttribute('aria-pressed',String(value));
+    const voiceTip = value ? '自动朗读已开启，点击关闭' : '自动朗读已关闭，点击开启';
+    voiceBtn.title = voiceTip;
+    voiceBtn.setAttribute('aria-label',voiceTip);
+    $('use',voiceBtn).setAttribute('href',value ? '#i-volume-2' : '#i-volume-x');
     $('#setVoice').checked = value;
     ls.set('chatVoice',value);
     if (!value) stopVoice();
@@ -248,7 +258,9 @@ function createReceiver({ $, api, ls, toast, volume }) {
     stopVoice();
     if (same) return;
     const text = $('.message',btn.closest('.bubble')).textContent;
-    const chunks = text.match(/[\s\S]{1,550}/gu) || [];
+    const messageId = btn.dataset.messageId;
+    const chunks = messageId ? [text] : text.match(/[\s\S]{1,550}/gu) || [];
+    const urls = [];
     const entry = voice = { btn, audio: new Audio(), controller: new AbortController() };
     const { audio,controller } = entry;
     const fail = () => {
@@ -257,12 +269,15 @@ function createReceiver({ $, api, ls, toast, volume }) {
     };
     async function next() {
       if (voice !== entry) return;
-      if (!chunks.length) return stopVoice();
+      if (!chunks.length && !urls.length) return stopVoice();
       mark(btn,'loading');
       try {
-        const data = await api('/api/tts',{method:'POST',body:{text:chunks.shift()},signal:controller.signal});
-        if (voice !== entry) return;
-        audio.src = data.audio; mix();
+        if (!urls.length) {
+          const data = await api('/api/tts',{method:'POST',body:{text:chunks.shift(),messageId},signal:controller.signal});
+          if (voice !== entry) return;
+          urls.push(...(data.urls?.length ? data.urls : [data.audio]));
+        }
+        audio.src = urls.shift(); mix();
         await audio.play();
       } catch { fail(); }
     }

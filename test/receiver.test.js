@@ -65,3 +65,30 @@ test('timer fades out the receiver; DJ speech ducks rather than disconnects it',
   advance(700);assert.equal($('#play').dataset.link,'off');
   assert.equal(media[0].volume,0);assert.equal(media[0].paused,true);
 });
+
+test('TTS has an independent volume layered on master; music and ducking are unchanged',async()=>{
+  let time=0;const timers=new Set(),elements=new Map(),media=[];
+  const node=()=>{const el=new EventTarget();return Object.assign(el,{dataset:{},setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k];}});};
+  const $=s=>{if(!elements.has(s))elements.set(s,node());return elements.get(s);};
+  class Audio extends EventTarget{constructor(){super();media.push(this);}async play(){this.dispatchEvent(new Event('playing'));this.onplaying?.();}pause(){}load(){}removeAttribute(){}}
+  const context={Audio,document:node(),AbortController,Date:class extends Date{static now(){return time;}},performance:{now:()=>time},
+    setInterval:cb=>{timers.add(cb);return cb;},clearInterval:cb=>timers.delete(cb),clearTimeout};
+  const advance=ms=>{time+=ms;for(const fn of [...timers])fn();};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../pwa/receiver'),'utf8'),context);
+  let total=.8,speech=.5;
+  const receiver=context.createReceiver({$,volume:()=>total,voiceVolume:()=>total*speech,toast(){},
+    ls:{get:(k,d)=>k==='duckAmount'?50:d,set(){}},api:async()=>({audio:'/test'})});
+  receiver.toggle();advance(1500);
+  assert.equal(media[0].volume,.8);
+  const btn=node();btn.closest=()=>({});$('.message').textContent='测试';
+  await receiver.speak(btn,true);
+  advance(550);
+  const ducked=.4;
+  assert.ok(Math.abs(media[1].volume-.4)<1e-9);
+  assert.ok(Math.abs(media[0].volume-ducked)<.01);
+  speech=0;receiver.mix();assert.equal(media[1].volume,0);
+  assert.ok(Math.abs(media[0].volume-ducked)<.01);
+  total=1;speech=1;receiver.mix();assert.equal(media[1].volume,1);
+  assert.ok(Math.abs(media[0].volume-.5)<.01);
+  total=.8;speech=.35;receiver.mix();assert.ok(Math.abs(media[1].volume-.28)<1e-9);assert.ok(Math.abs(media[0].volume-ducked)<.01);
+});

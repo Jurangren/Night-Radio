@@ -81,10 +81,23 @@ async function favorite(id, liked) {
   throw new Error('网易云尚未同步收藏');
 }
 
-async function getRecommend() {
-  const { data } = await axios.get(`${BASE}/recommend/songs`);
+async function likedIds() {
+  const { data } = await axios.get(`${BASE}/user/likelist`,{timeout:5000});
+  if (data.code !== 200 || !Array.isArray(data.ids)) throw new Error('无法核对网易云红心列表');
+  return new Set(data.ids.map(String));
+}
+async function details(ids) {
+  const { data } = await axios.get(`${BASE}/song/detail`,{params:{ids:ids.join(',')},timeout:4500});
+  return data.songs || [];
+}
+async function similar(id) {
+  const { data } = await axios.get(`${BASE}/similar`,{params:{id},timeout:4000});
+  return data.songs || [];
+}
+async function getRecommend(limit = 10) {
+  const { data } = await axios.get(`${BASE}/recommend/songs`,{timeout:4500});
   const songs = data.data?.dailySongs || [];
-  return songs.slice(0, 10).map(s => ({
+  return songs.slice(0, limit).map(s => ({
     id: String(s.id),
     name: s.name,
     artist: s.ar?.map(a => a.name).join(' / ') || '',
@@ -93,4 +106,4 @@ async function getRecommend() {
   }));
 }
 
-module.exports = { search, getSongUrl, getLyric, getRecommend, lookupLocal, favorite };
+module.exports = { search, getSongUrl, getLyric, getRecommend, lookupLocal, favorite, likedIds, details, similar };
