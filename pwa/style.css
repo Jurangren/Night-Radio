@@ -88,7 +88,18 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 #context::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 8px 1px 0; border-radius: 50%; background: #ff979e; box-shadow: 0 0 9px #ff8397bb; }
 #infoBars:not([hidden]) + #context::before { display: none; }
 #title { font-size: clamp(27px,2.32vw,40px); font-weight: 650; line-height: 1.23; letter-spacing: -.032em; margin: 9px auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; }
-#artist { color: #d2d6ed; font-size: clamp(14px,1.13vw,17px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#artist { color: #e2e5fa; font-size: clamp(15px,1.16vw,18px); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#albumLine { display:flex; align-items:center; justify-content:center; gap:6px; max-width:min(88%,480px); margin:4px auto 0; color:#b1bad8; font-size:clamp(12px,.91vw,14px); line-height:1.5; }
+#albumLine .ic { width:1em; height:1em; opacity:.86; }
+#album { min-width:0; overflow-x:auto; scrollbar-width:none; white-space:nowrap; overscroll-behavior-x:contain; }
+#album::-webkit-scrollbar { display:none; }
+@media (hover:hover) and (pointer:fine) {
+  #album { overflow:hidden; text-overflow:ellipsis; }
+  #albumLine:hover { color:#e2e5fa; }
+}
+@media (min-width:800px) {
+  .info:has(#albumLine:not([hidden])) + .timeline { margin-top:clamp(10px,1.8vh,22px); }
+}
 .timeline { display: flex; align-items: center; gap: 18px; width: min(100%,510px); margin: clamp(17px,3.3vh,38px) auto clamp(14px,2.4vh,24px); font: 14px var(--mono); color: var(--muted); }
 #cur { color: #e1deff; }
 #seek { flex: 1; min-width: 0; color: #b4bee052; }
@@ -275,13 +286,14 @@ input[role=switch]:checked::before { transform: translateX(16px); background: #2
 @media (max-width:799px) {
   :root { --gap: 14px; --header: 0px; --side: 17px; }
   .stage { display: flex; flex-direction: column; width: min(calc(100% - 26px),570px); min-height: 445px; gap: 18px; padding: 10px 0 max(12px,env(safe-area-inset-bottom)); }
-  .player { flex: none; position: relative; display: grid; grid-template-columns: minmax(0,1fr) 52px; grid-template-areas: 'sleeve sleeve' 'meta keys' 'time time'; gap: 13px; padding: 0 12px; text-align: left; }
+  .player { flex: none; position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: 'sleeve sleeve' 'meta keys' 'time time'; gap: 13px; padding: 0 12px; text-align: left; }
   .sleeve { grid-area: sleeve; width: min(85%,32dvh,345px); justify-self: center; margin: 8px 0 4px; }
   .info { grid-area: meta; min-width: 0; margin-top: 0; }
   .signal { justify-content: flex-start; line-height: 14px; font-size: 10px; }
   .signal::before,.signal::after { display: none; }
   #title { font-size: 22px; margin: 4px 0; -webkit-line-clamp: 1; text-wrap: nowrap; text-overflow: ellipsis; }
-  #artist { font-size: 13px; }
+  #artist { font-size: 14px; }
+  #albumLine { justify-content:flex-start; max-width:100%; margin:2px 0 0; font-size:12px; gap:4px; }
   .timeline { grid-area: time; margin: 0; width: 100%; color: #d7dcf6; }
   #seek svg { height: 24px; }
   .controls { grid-area: keys; }
@@ -518,7 +530,6 @@ input[role=switch]:checked::before { transform: translateX(16px); background: #2
 
 @media (max-width:799px) {
   .stage { height: auto; min-height: 100dvh; }
-  .player { grid-template-columns: minmax(0,1fr) auto; }
   .views { flex: none; min-height: 0; height: auto; max-height: none; }
   .views:not(.expanded) { grid-template-rows: 220px 210px 300px; }
   .views.expanded { height: max(380px,calc(100dvh - 205px)); }

@@ -166,12 +166,21 @@ function renderNow() {
   const isTalk = st.status === 'talk';
   const title = isTalk ? (st.text || 'DJ 播报').slice(0, 40) + (String(st.text || '').length > 40 ? '…' : '')
     : (track?.name || '等待调频');
-  const artist = isTalk ? 'Tender Night Radio · DJ 播报' : (track ? [track.artist, track.album].filter(Boolean).join(' · ') : '服务端正在准备下一首');
+  const artist = isTalk ? 'Tender Night Radio · DJ 播报' : (track ? track.artist || '' : '服务端正在准备下一首');
+  const album = isTalk ? '' : (track?.album || '').trim();
 
   $('#title').textContent = title;
   $('#title').title = isTalk ? st.text : title;
   $('#artist').textContent = artist;
   $('#artist').title = artist;
+  const albumName = $('#album');
+  // Do not reset the listener's horizontal scroll on each station snapshot.
+  if (albumName.textContent !== album) {
+    albumName.textContent = album;
+    albumName.scrollLeft = 0;
+    $('#albumLine').title = album ? `专辑：${album}` : '';
+    $('#albumLine').hidden = !album;
+  }
   $('#context').textContent = isTalk ? 'DJ ON AIR' : track ? 'ON AIR' : 'STANDBY';
   paintCover();
   document.title = track ? `${track.name} · ${track.artist} — Tender Night Radio` : 'Tender Night Radio · 私人电台';
@@ -512,7 +521,7 @@ function applyState(st) {
   const trackId = st.status === 'playing' && st.track ? String(st.track.id) : '';
   if (trackId && st.startedAt !== S.lastTrackId) {
     if (S.lastTrackId && !motion.matches) {
-      for (const [i,el] of [$('#title'),$('#artist')].entries()) {
+      for (const [i,el] of [$('#title'),$('#artist'),$('#albumLine')].entries()) {
         el.animate([{opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'none'}],
           {duration:460,delay:i*65,fill:'backwards',easing:'ease-out'});
       }
