@@ -3,191 +3,162 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#1e172e">
+<meta name="theme-color" content="#090e20">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Tender Night Radio · 私人电台</title>
+<link rel="icon" href="/assets/night.svg">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=12">
+<link rel="stylesheet" href="/style.css?v=14">
 </head>
 <body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
-  <symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></symbol>
   <symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
   <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></symbol>
-  <symbol id="i-skip-back" viewBox="0 0 24 24"><path d="M19 20L9 12l10-8zM5 19V5"/></symbol>
-  <symbol id="i-skip-forward" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM19 5v14"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 5v14l11-7zM19 5v14"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 14h1m3 0h1m3 0h1m-9 3h1m3 0h1"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M4 4h16M12 8v12m-6-6 6-6 6 6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="i-list-music" viewBox="0 0 24 24"><path d="M3 6h12M3 12h12M3 18h8M17 17V6M21 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
-  <symbol id="i-list-end" viewBox="0 0 24 24"><path d="M16 6H3M16 12H3M10 18H3M21 6v9a3 3 0 0 1-3 3h-6M15 15l-3 3 3 3"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
   <symbol id="i-disc" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
-  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M21 16v5h-5M21 3l-9 9M4 4l5 5M4 20l7-7 5 5 5-5"/></symbol>
-  <symbol id="i-repeat-1" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 12v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3M12 10h1v4"/></symbol>
-  <symbol id="i-list-ordered" viewBox="0 0 24 24"><path d="M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1.5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></symbol>
   <symbol id="i-library" viewBox="0 0 24 24"><path d="M16 6l4 14M12 6v14M8 8v12M4 4v16"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></symbol>
-  <symbol id="i-locate" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
   <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M7.7 7.7a6 6 0 0 0 0 8.6m8.6-8.6a6 6 0 0 1 0 8.6M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v3m6 3 2-2m-8 8 3-4"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="i-words" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 14h7"/></symbol>
+
 </svg>
+<canvas id="night" aria-hidden="true"></canvas>
+<header class="head">
+  <a class="brand" href="#/" aria-label="Tender Night Radio 首页"><img src="/assets/night.svg" alt="" width="38" height="38"><span>Tender Night <em>Radio</em></span></a>
+  <nav class="nav" id="drawer" aria-label="主导航">
+    <a href="#/" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>电台</a>
+    <a href="#/library"><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg>曲库</a>
+    <a href="#/timeline"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>时间轴</a>
+    <a href="#/log"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>记录</a>
+    <a href="#/settings"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>设置</a>
+  </nav>
+  <div class="level">
+    <button type="button" class="icon-btn" id="muteBtn" aria-label="静音" title="静音"><svg class="ic"><use id="volIcon" href="#i-volume-2"/></svg></button>
+    <input type="range" id="volRange" min="0" max="1" step="0.01" value="0.62" aria-label="音量">
+    <span id="volVal">62%</span>
+    <button type="button" class="icon-btn" id="fullscreen" aria-label="全屏" title="全屏"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
+    <button type="button" class="icon-btn" id="btnMenu" aria-label="菜单" aria-expanded="false" aria-controls="drawer"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
+  </div>
+</header>
 
-<div class="halo" aria-hidden="true">
-  <img id="haloArt" alt="" draggable="false">
-  <span></span>
-</div>
-
-<main class="stage" id="stage" data-tab="queue">
-  <header class="head">
-    <button type="button" class="glass-btn" id="btnMenu" aria-label="更多" title="更多">
-      <svg class="ic"><use href="#i-chevron-down"/></svg>
+<main class="stage" id="stage" data-focus="">
+  <section class="player" aria-label="电台接收器">
+    <button type="button" class="sleeve" id="coverBtn" aria-label="切换歌词" title="切换歌词">
+      <span class="vinyl" aria-hidden="true"><span></span></span>
+      <span class="jacket"><span id="coverFallback" aria-hidden="true"><img src="/assets/night.svg" alt="">Tender Night Radio</span><img id="cover" hidden alt="" draggable="false"></span>
     </button>
-    <span class="brand"><svg class="ic"><use href="#i-audio-lines"/></svg>正在播放</span>
-    <div class="level">
-      <button type="button" class="glass-btn level-btn" id="muteBtn" aria-label="静音" title="静音">
-        <svg class="ic"><use id="volIcon" href="#i-volume-2"/></svg>
-      </button>
-      <div class="level-slider">
-        <input type="range" id="volRange" min="0" max="1" step="0.01" value="0.62" aria-label="音量">
-        <span id="volVal">62%</span>
-      </div>
+    <div class="info">
+      <div class="signal"><span id="infoBars" class="bars" hidden><i></i><i></i><i></i><i></i></span><span id="context">FM 108.0</span></div>
+      <h1 id="title">正在调频</h1>
+      <p id="artist">Tender Night Radio</p>
     </div>
-  </header>
-
-  <div class="board">
-    <!-- 左侧：封面 + 标题 + deck -->
-    <div class="identity">
-      <button type="button" class="cover" id="coverBtn" aria-label="切换歌词">
-        <img id="cover" alt="" draggable="false">
-        <span class="cover-fallback" id="coverFallback"><svg class="ic"><use href="#i-disc"/></svg></span>
-      </button>
-      <div class="info">
-        <small><span class="bars" id="infoBars" hidden><i></i><i></i><i></i><i></i></span><span id="context">TENDER NIGHT RADIO</span></small>
-        <h2 id="title">等待调频</h2>
-        <p id="artist">按播放开始，或者告诉 DJ 你想听什么</p>
-      </div>
+    <div class="timeline">
+      <span id="cur">0:00</span>
+      <div id="seek" role="progressbar" aria-label="直播进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+      <span id="dur">–:––</span>
     </div>
-
-    <!-- 右侧：页签 + 面板 -->
-    <div class="views">
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" data-tab="queue" aria-pressed="true">
-          <svg class="ic"><use href="#i-list-music"/></svg><span>播放列表</span>
-        </button>
-        <button type="button" role="tab" data-tab="lyrics" aria-pressed="false">
-          <svg class="ic"><use href="#i-mic"/></svg><span>歌词</span>
-        </button>
-        <button type="button" role="tab" data-tab="dj" aria-pressed="false">
-          <svg class="ic"><use href="#i-sparkles"/></svg><span>DJ</span>
-        </button>
-      </div>
-      <div class="pane">
-        <!-- 播放列表 -->
-        <section class="queue" id="paneQueue">
-          <div class="q-tabs" role="tablist">
-            <button type="button" data-qtab="queue" aria-pressed="true">播放列表 <span id="qCount">0</span></button>
-            <button type="button" data-qtab="history" aria-pressed="false">最近播出 <span id="hCount">0</span></button>
-          </div>
-          <div class="q-filter">
-            <svg class="ic"><use href="#i-search"/></svg>
-            <input id="qFilter" type="search" placeholder="筛选曲名或歌手" aria-label="筛选曲名或歌手" autocomplete="off">
-            <button type="button" id="qFilterClear" hidden aria-label="清空"><svg class="ic"><use href="#i-x"/></svg></button>
-          </div>
-          <ol class="q-list" id="qList"></ol>
-          <div class="q-foot">
-            <button type="button" class="q-more" id="moreBtn"><svg class="ic"><use href="#i-plus"/></svg>再排一批</button>
-            <label class="q-follow">
-              <span>队列少于 <b id="autoMin">4</b> 首时自动再排一批</span>
-              <input id="autoSwitch" type="checkbox" role="switch" checked>
-            </label>
-          </div>
-        </section>
-
-        <!-- 歌词 -->
-        <section class="lyrics" id="paneLyrics" hidden>
-          <div class="lyrics-lines" id="lyricsLines"></div>
-        </section>
-
-        <!-- DJ 对话 -->
-        <section class="dj" id="paneDj" hidden>
-          <div class="dj-scroll" id="djLog"></div>
-          <form class="dj-form" id="askForm">
-            <svg class="ic"><use href="#i-mic"/></svg>
-            <input id="askInput" type="text" placeholder="告诉 DJ 你想听什么…" autocomplete="off" maxlength="200">
-            <button type="submit" aria-label="发送"><svg class="ic"><use href="#i-send"/></svg></button>
+    <div class="controls">
+      <button type="button" id="viewToggle" class="icon-btn" title="切换歌词" aria-label="切换歌词"><svg class="ic" aria-hidden="true"><use href="#i-words"/></svg></button>
+      <button type="button" id="play" data-link="off" aria-label="连接电台"><span class="waves"></span><svg class="ic" id="playIcon"><use href="#i-radio"/></svg><span id="linkLabel">连接电台</span></button>
+      <div class="timer">
+        <button type="button" id="sleep" class="icon-btn" aria-expanded="false" aria-controls="sleepOptions" title="定时断开" aria-label="定时断开"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg><span id="remaining"></span></button>
+        <div id="sleepOptions" hidden>
+          <strong>定时断开</strong><small id="timerStatus">仅断开本机，电台继续播出</small>
+          <div class="presets"><button data-min="15">15 分钟</button><button data-min="30">30 分钟</button><button data-min="60">60 分钟</button></div>
+          <form id="customTimer"><select id="timerMode" aria-label="定时方式"><option value="delay">分钟后</option><option value="at">指定时刻</option></select>
+            <input id="timerValue" type="number" min="1" max="1440" step="1" required placeholder="分钟" aria-label="自定义分钟数">
+            <input id="timerTime" type="time" disabled hidden aria-label="断开时刻"><button type="submit">设定</button>
           </form>
-          <div class="dj-moods" id="moods">
-            <button type="button" data-mood="深夜">深夜</button>
-            <button type="button" data-mood="独处">独处</button>
-            <button type="button" data-mood="怀旧">怀旧</button>
-            <button type="button" data-mood="松弛">松弛</button>
-            <button type="button" data-mood="想哭">想哭</button>
-            <button type="button" data-mood="专注">专注</button>
-          </div>
-        </section>
+          <button data-min="0">取消定时</button>
+        </div>
       </div>
     </div>
+    <div id="order" role="status"></div>
+  </section>
 
-    <!-- 底部 deck -->
-    <div class="deck">
-      <div class="timeline">
-        <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="进度">
-        <div class="times"><span id="cur">0:00</span><span id="dur">–:––</span></div>
+  <section class="views" aria-label="电台内容">
+    <section class="queue" id="paneQueue">
+      <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-list-music"/></svg>播放列表</h2>
+        <button id="skip" title="立即切到下一首，所有听众同步切换" aria-label="立即切歌"><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg>切歌</button>
+        <button class="enlarge" aria-label="展开播放列表"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
+      </header>
+      <div class="toolbar">
+        <div class="q-tabs" role="group" aria-label="切换列表">
+          <button type="button" data-qtab="queue" aria-pressed="true">队列 <span id="qCount">0</span></button>
+          <button type="button" data-qtab="history" aria-pressed="false">最近播出 <span id="hCount">0</span></button>
+        </div>
+        <div class="q-filter">
+          <label for="qFilter"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></label><input id="qFilter" type="search" placeholder="搜索歌曲或歌手" aria-label="筛选曲名或歌手" autocomplete="off">
+          <button type="button" id="qFilterClear" hidden aria-label="清空"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+        </div>
       </div>
-      <div class="controls">
-        <button type="button" id="modeBtn" title="顺序播放" aria-label="播放模式">
-          <svg class="ic" id="modeIcon"><use href="#i-list-ordered"/></svg>
-        </button>
-        <button type="button" id="prev" title="上一首" aria-label="上一首">
-          <svg class="ic fill"><use href="#i-skip-back"/></svg>
-        </button>
-        <button type="button" class="play" id="play" title="播放" aria-label="播放">
-          <span class="ring" id="playRing"></span>
-          <span class="play-face"><svg class="ic fill" id="playIcon"><use href="#i-play"/></svg></span>
-        </button>
-        <button type="button" id="next" title="下一首" aria-label="下一首">
-          <svg class="ic fill"><use href="#i-skip-forward"/></svg>
-        </button>
-        <button type="button" id="viewToggle" title="歌词" aria-label="歌词">
-          <svg class="ic" id="viewToggleIcon"><use href="#i-mic"/></svg>
-        </button>
+      <ol class="q-list" id="qList"></ol>
+      <div id="queueHint">点选歌曲，设为下一首</div>
+      <div class="q-foot">
+        <label class="q-follow"><input id="autoSwitch" type="checkbox" role="switch" checked>自动续播<span class="auto-hint">队列少于 <b id="autoMin">4</b> 首时补充</span></label>
+        <button type="button" id="moreBtn" class="ghost-btn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>再排一批</span></button>
       </div>
-      <div class="order" id="order" aria-live="polite"></div>
-    </div>
-  </div>
+    </section>
+    <section id="paneLyrics">
+      <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>同步歌词</h2><span id="lyricType"></span><button class="enlarge" aria-label="展开歌词"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button></header>
+      <div id="lyricsLines"></div>
+    </section>
+    <section class="dj" id="paneDj">
+      <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>DJ 对话</h2>
+        <button id="autoVoice" aria-pressed="true" title="自动朗读新的 DJ 回复"><svg class="ic" aria-hidden="true"><use href="#i-volume-2"/></svg><span>自动朗读</span></button>
+        <button class="enlarge" aria-label="展开 DJ 对话"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
+      </header>
+      <div id="djLog" role="log" aria-label="与 DJ 的对话"></div>
+      <div class="composer">
+        <div id="moods" aria-label="快捷点歌">
+          <button type="button" data-mood="深夜">深夜</button>
+          <button type="button" data-mood="独处">独处</button>
+          <button type="button" data-mood="怀旧">怀旧</button>
+          <button type="button" data-mood="松弛">松弛</button>
+          <button type="button" data-mood="想哭">想哭</button>
+          <button type="button" data-mood="专注">专注</button>
+        </div>
+        <form id="askForm">
+          <input id="askInput" type="text" placeholder="告诉 DJ 你想听什么…" aria-label="发消息给 DJ" autocomplete="off" maxlength="200">
+          <button type="submit" aria-label="发送"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
+        </form>
+      </div>
+    </section>
+  </section>
 </main>
-
-<!-- ── 更多：曲库 / 记录 / 设置 ── -->
-<nav class="drawer" id="drawer" hidden aria-label="更多">
-  <div class="drawer-card">
-    <a href="#/library" data-drawer><svg class="ic"><use href="#i-library"/></svg><span>曲库<small>搜索、浏览、点播</small></span></a>
-    <a href="#/log" data-drawer><svg class="ic"><use href="#i-history"/></svg><span>记录<small>播出历史和对话</small></span></a>
-    <a href="#/settings" data-drawer><svg class="ic"><use href="#i-sliders"/></svg><span>设置<small>播报、音量、登录</small></span></a>
-    <button type="button" id="drawerTune"><svg class="ic"><use href="#i-refresh"/></svg><span>重新调频<small>让 DJ 换一批歌</small></span></button>
-  </div>
-</nav>
 
 <!-- ── 曲库 ── -->
 <section class="page" id="pageLibrary" hidden>
   <header class="page-head">
-    <button type="button" class="glass-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+    <button type="button" class="icon-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
     <span class="page-title"><svg class="ic"><use href="#i-library"/></svg>私人曲库</span>
   </header>
   <div class="page-body">
     <div class="filter-box">
       <svg class="ic"><use href="#i-search"/></svg>
-      <input id="libSearch" type="search" placeholder="搜索歌名、艺人、专辑…" autocomplete="off">
+      <input id="libSearch" aria-label="搜索曲库" type="search" placeholder="搜索歌名、艺人、专辑…" autocomplete="off">
     </div>
     <div class="stats" id="libStats"></div>
     <div class="chips" id="artistChips"></div>
@@ -200,12 +171,29 @@
   </div>
 </section>
 
+<section class="page" id="pageTimeline" hidden>
+  <header class="page-head">
+    <button type="button" class="icon-btn" data-back aria-label="返回"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+    <span class="page-title">时间轴</span>
+    <div class="date-picker">
+      <button class="icon-btn" id="yesterday" aria-label="上一天"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      <input type="date" id="day" aria-label="播出日期">
+      <button class="icon-btn" id="tomorrow" aria-label="下一天"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      <button class="ghost-btn" id="today">今天</button>
+    </div>
+  </header>
+  <div class="page-body">
+    <aside><h2 id="dayTitle">全天播出</h2><p id="dayCount"></p><div id="hours" aria-label="跳转至小时"></div></aside>
+    <div id="dayList" class="q-list" tabindex="0"></div>
+  </div>
+</section>
+
 <!-- ── 记录 ── -->
 <section class="page" id="pageLog" hidden>
   <header class="page-head">
-    <button type="button" class="glass-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+    <button type="button" class="icon-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
     <span class="page-title"><svg class="ic"><use href="#i-history"/></svg>播出记录</span>
-    <button type="button" class="glass-btn" id="logRefresh" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+    <button type="button" class="icon-btn" id="logRefresh" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
   </header>
   <div class="page-body">
     <h3 class="col-title">播出历史</h3>
@@ -218,19 +206,20 @@
 <!-- ── 设置 ── -->
 <section class="page" id="pageSettings" hidden>
   <header class="page-head">
-    <button type="button" class="glass-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+    <button type="button" class="icon-btn" data-back aria-label="返回"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
     <span class="page-title"><svg class="ic"><use href="#i-sliders"/></svg>设置</span>
   </header>
   <div class="page-body">
     <div class="card">
-      <h3>播放</h3>
-      <label class="row"><span>AI 语音播报<small>DJ 播报前会用 TTS 念出来</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
-      <label class="row"><span>自动续播<small>队列快空时自动让 DJ 再排一批</small></span><input type="checkbox" id="setAuto" role="switch" checked></label>
+      <h3><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>收听偏好</h3>
+      <label class="row"><span>对话自动朗读<small>在本机朗读新的 DJ 回复，直播音量自动降低</small></span><input type="checkbox" id="setVoice" role="switch"></label>
+      <label class="row"><span>AI 语音播报<small>在歌曲之间播放 DJ 串场语音</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
+      <label class="row"><span>自动续播<small>队列不足时，让 DJ 自动补充歌曲</small></span><input type="checkbox" id="setAuto" role="switch" checked></label>
       <div class="row static"><span>音量<small id="setVolVal">62</small></span><input type="range" id="setVol" min="0" max="100" step="1" value="62"></div>
     </div>
 
     <div class="card">
-      <h3>音质（热加载）</h3>
+      <h3><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>音质与队列</h3>
       <div class="set-form">
         <div class="field">
           <label for="setQuality">默认音质</label>
@@ -238,14 +227,14 @@
           <span class="hint">优先无损（母带 / Hi-Res / FLAC）；拿不到时会自动从高到低降到可用音质。</span>
         </div>
         <div class="field">
-          <label for="setFillMin">队列低于多少首就补货</label>
+          <label for="setFillMin">自动续播阈值（首）</label>
           <input id="setFillMin" type="number" min="2" max="20" step="1" placeholder="4">
         </div>
       </div>
     </div>
 
     <div class="card">
-      <h3>AI DJ（OpenAI 兼容 · 热加载）</h3>
+      <h3><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>AI DJ</h3>
       <div class="set-form">
         <div class="field">
           <label for="setChatBase">Base URL</label>
@@ -265,7 +254,7 @@
     </div>
 
     <div class="card">
-      <h3>语音播报 TTS（OpenAI 兼容 · 热加载）</h3>
+      <h3><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>语音合成 · TTS</h3>
       <div class="set-form">
         <div class="field">
           <label for="setTtsBase">Base URL</label>
@@ -302,13 +291,13 @@
       </div>
     </div>
 
-    <div class="card-actions" style="padding:0 0 14px">
-      <button type="button" class="ghost-btn" id="setSave" style="background:#ff5fa23d;border:1px solid #ff5fa266">保存并立即生效</button>
-      <button type="button" class="ghost-btn" id="setReset">恢复 .env 配置</button>
+    <div class="card-actions" id="saveActions">
+      <button type="button" class="ghost-btn" id="setSave">保存设置</button>
+      <button type="button" class="ghost-btn" id="setReset">恢复默认设置</button>
     </div>
 
     <div class="card">
-      <h3>电台</h3>
+      <h3><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg>电台信息</h3>
       <div class="row static"><span>曲库<small>本地可播放歌曲</small></span><b id="setLib">—</b></div>
       <div class="row static"><span>播放记录<small>累计播放次数</small></span><b id="setPlays">—</b></div>
       <div class="row static"><span>版本<small>Tender Night Radio · Signal 2.0</small></span><b>2026.12</b></div>
@@ -317,11 +306,13 @@
         <button type="button" class="ghost-btn" id="setRefresh">刷新数据</button>
       </div>
     </div>
-    <p class="signoff">TENDER NIGHT RADIO · PRIVATE BROADCAST · FM 108.0</p>
+
   </div>
 </section>
 
-<div class="toast" id="toast"></div>
-<script src="/app.js?v=12"></script>
+<div class="toast" id="toast" role="status"></div>
+<script src="/landscape.js?v=14"></script>
+<script src="/receiver.js?v=14"></script>
+<script src="/app.js?v=14"></script>
 </body>
 </html>

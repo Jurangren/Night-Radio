@@ -1,11 +1,11 @@
-const CACHE = 'tender-night-radio-v5';
-const SHELL = ['/', '/index.html', '/style.css?v=12', '/app.js?v=12', '/manifest.json'];
+const CACHE = 'tender-night-radio-v7';
+const SHELL = ['/', '/index.html', '/style.css?v=14', '/app.js?v=14', '/manifest.json', '/landscape.js?v=14', '/assets/night.svg', '/receiver.js?v=14'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('tender-night-radio-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);

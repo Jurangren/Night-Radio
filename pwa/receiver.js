@@ -1,0 +1,201 @@
+// Receiver state is local. Never stop or pause the shared station when a listener leaves.
+function createReceiver({ $, api, ls, toast, volume }) {
+  const stream = new Audio();
+  stream.preload = 'none';
+  let state = 'off', generation = 0, retry, ramp, until = 0;
+  let level = 0, duck = 1, voice = null, automatic = ls.get('chatVoice', true);
+
+  function mix() {
+    stream.volume = volume() * level * duck;
+    if (voice) voice.audio.volume = volume();
+  }
+  function fade(to, duration, done) {
+    clearInterval(ramp);
+    const from = level, start = performance.now();
+    ramp = setInterval(() => {
+      const t = Math.min(1,(performance.now()-start)/duration);
+      level = from + (to-from) * (1-Math.cos(t*Math.PI))/2;
+      mix();
+      if (t >= 1) { clearInterval(ramp); done?.(); }
+    },20);
+  }
+  function change(next) {
+    state = next;
+    const btn = $('#play');
+    const [label,status,icon] = {
+      off:['连接电台','FM 108.0 · 未连接','radio'],
+      tuning:['连接中…','正在接收信号 · 点击取消','radio'],
+      on:['断开连接','FM 108.0 · 已连接','power'],
+      leaving:['断开中…','正在淡出','power'],
+    }[next];
+    btn.dataset.link = next;
+    $('#linkLabel').textContent = label;
+    $('#playIcon use').setAttribute('href','#i-'+icon);
+    btn.setAttribute('aria-label',next === 'tuning' ? '取消连接' : label);
+    btn.title = btn.getAttribute('aria-label');
+    $('#order').textContent = status;
+    $('#stage').dataset.playing = String(next === 'on');
+    $('#infoBars').hidden = next !== 'on';
+  }
+  function connect() {
+    const ticket = ++generation;
+    clearTimeout(retry);
+    clearInterval(ramp);
+    level = 0;
+    mix();
+    change('tuning');
+    stream.src = '/api/radio/stream?t=' + Date.now();
+    stream.play().catch(err => {
+      if (ticket !== generation || err.name === 'AbortError') return;
+      if (err.name === 'NotAllowedError') {
+        disconnect();
+        toast('请点击连接电台，允许浏览器发声');
+      } else reconnect();
+    });
+  }
+  function disconnect() {
+    ++generation;
+    clearTimeout(retry);
+    until = 0;
+    updateTimer();
+    change('leaving');
+    fade(0,650,() => {
+      stream.pause();
+      stream.removeAttribute('src');
+      stream.load();
+      change('off');
+    });
+  }
+  function reconnect() {
+    if (state === 'off' || state === 'leaving') return;
+    clearTimeout(retry);
+    change('tuning');
+    retry = setTimeout(connect,1500);
+  }
+  function toggle() {
+    if (state === 'off') connect();
+    else if (state !== 'leaving') disconnect();
+  }
+  stream.addEventListener('playing', () => {
+    if (state !== 'tuning' || stream.paused) return;
+    clearTimeout(retry);
+    change('on');
+    fade(1,850);
+  });
+  stream.addEventListener('waiting', () => { if (state === 'on') change('tuning'); });
+  stream.addEventListener('error',reconnect);
+  stream.addEventListener('ended',reconnect);
+  $('#play').addEventListener('click',toggle);
+  change('off');
+
+  // Both relative and wall-clock timers use an absolute deadline, including after sleep.
+  function toggleTimer(open) {
+    $('#sleepOptions').hidden = !open;
+    $('#sleep').setAttribute('aria-expanded',String(open));
+  }
+  const clock = () => new Date(until).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+  function updateTimer() {
+    if (until && Date.now() >= until) {
+      until = 0;
+      stopVoice();
+      disconnect();
+      toast('已按时断开本机连接');
+      return;
+    }
+    const remaining = until ? Math.ceil((until-Date.now())/60000)+'m' : '';
+    if ($('#remaining').textContent !== remaining) $('#remaining').textContent = remaining;
+    const status = until ? `将在 ${clock()} 断开本机连接` : '仅断开本机，电台继续播出';
+    if ($('#timerStatus').textContent !== status) $('#timerStatus').textContent = status;
+  }
+  function schedule(time) {
+    until = time;
+    updateTimer(); toggleTimer(false);
+    toast(until ? `已设定 ${clock()} 断开连接` : '已取消定时');
+  }
+  $('#sleep').addEventListener('click', () => toggleTimer($('#sleepOptions').hidden));
+  $('#sleepOptions').addEventListener('click', e => {
+    const b = e.target.closest('[data-min]');
+    if (b) schedule(+b.dataset.min ? Date.now()+60000*Number(b.dataset.min) : 0);
+  });
+  $('#timerMode').addEventListener('change', e => {
+    const at = e.target.value === 'at';
+    $('#timerTime').hidden = $('#timerTime').disabled = !at;
+    $('#timerTime').required = at;
+    $('#timerValue').hidden = $('#timerValue').disabled = at;
+  });
+  $('#customTimer').addEventListener('submit',e => {
+    e.preventDefault();
+    if ($('#timerMode').value === 'delay') return schedule(Date.now()+60000*$('#timerValue').valueAsNumber);
+    const [h,m] = $('#timerTime').value.split(':').map(Number);
+    const target = new Date(); target.setHours(h,m,0,0);
+    if (target.getTime() <= Date.now()) target.setDate(target.getDate()+1);
+    schedule(target.getTime());
+  });
+  document.addEventListener('visibilitychange',updateTimer);
+  setInterval(updateTimer,1000);
+
+  // Read replies privately, not over the broadcast. Invalidate late synthesis on stop/replay.
+  function auto(value) {
+    automatic = value;
+    $('#autoVoice').setAttribute('aria-pressed',String(value));
+    $('#autoVoice use').setAttribute('href',value ? '#i-volume-2' : '#i-volume-x');
+    $('#autoVoice span').textContent = value ? '自动朗读' : '朗读已关';
+    $('#setVoice').checked = value;
+    ls.set('chatVoice',value);
+    if (!value) stopVoice();
+  }
+  function mark(btn, status) {
+    btn.dataset.voice = status;
+    btn.title = status === 'idle' ? '朗读这条回复' : '停止朗读';
+    btn.setAttribute('aria-label',btn.title);
+    $('use',btn).setAttribute('href',status === 'idle' ? '#i-volume-2' : '#i-stop');
+  }
+  function stopVoice() {
+    if (!voice) return;
+    const old = voice;
+    voice = null;
+    old.controller.abort();
+    old.audio.pause(); old.audio.removeAttribute('src'); old.audio.load();
+    mark(old.btn,'idle'); duck = 1; mix();
+  }
+  async function speak(btn, isAuto = false) {
+    if (!btn || (isAuto && !automatic)) return;
+    const same = voice?.btn === btn;
+    stopVoice();
+    if (same) return;
+    const text = $('.message',btn.closest('.bubble')).textContent;
+    const chunks = text.match(/[\s\S]{1,550}/gu) || [];
+    const entry = voice = { btn, audio: new Audio(), controller: new AbortController() };
+    const { audio,controller } = entry;
+    const fail = () => {
+      if (voice !== entry) return;
+      stopVoice(); toast('未能朗读，请点消息旁的喇叭重试');
+    };
+    async function next() {
+      if (voice !== entry) return;
+      if (!chunks.length) return stopVoice();
+      mark(btn,'loading');
+      try {
+        const data = await api('/api/tts',{method:'POST',body:{text:chunks.shift()},signal:controller.signal});
+        if (voice !== entry) return;
+        audio.src = data.audio; mix();
+        await audio.play();
+      } catch { fail(); }
+    }
+    audio.onplaying = () => {
+      if (voice !== entry) return;
+      duck = .2; mix(); mark(btn,'speaking');
+    };
+    audio.onended = next;
+    audio.onerror = fail;
+    await next();
+  }
+  $('#autoVoice').addEventListener('click',()=>auto(!automatic));
+  $('#setVoice').addEventListener('change',e=>auto(e.target.checked));
+  document.addEventListener('click', e=>{
+    const btn = e.target.closest('[data-voice]');
+    if (btn) speak(btn);
+  });
+  auto(automatic);
+  return { mix, toggle, toggleTimer, speak, stopVoice, retune() { if (state === 'on' || state === 'tuning') connect(); } };
+}

@@ -18,6 +18,7 @@ db.exec(`
     played_at INTEGER DEFAULT (unixepoch()),
     source TEXT DEFAULT 'ncm'
   );
+  CREATE INDEX IF NOT EXISTS plays_by_time ON plays(played_at);
   CREATE TABLE IF NOT EXISTS prefs (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -47,6 +48,21 @@ function addMessage(role, content) {
 function addPlay(song) {
   db.prepare('INSERT INTO plays (song_id, song_name, artist) VALUES (?, ?, ?)')
     .run(song.id, song.name, song.artist);
+}
+// Calendar days follow the station host's time zone. Range boundaries handle DST.
+function playsOn(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const [y,m,d] = day.split('-').map(Number);
+  const start = new Date(y,m-1,d);
+  if (start.getFullYear() !== y || start.getMonth() !== m-1 || start.getDate() !== d) return null;
+  const end = new Date(y,m-1,d+1);
+  return db.prepare(`SELECT plays.id,plays.song_id,plays.song_name,plays.artist,plays.played_at,
+    strftime('%H:%M:%S',played_at,'unixepoch','localtime') AS time,library.album,library.duration
+    FROM plays LEFT JOIN library USING (song_id) WHERE played_at>=? AND played_at<?
+    ORDER BY played_at,plays.id`).all(start.getTime()/1000,end.getTime()/1000);
+}
+function libraryItem(id) {
+  return db.prepare('SELECT song_id as id,song_name as name,artist,album,duration FROM library WHERE song_id=?').get(String(id));
 }
 function getRecentPlays(limit = 20) {
   return db.prepare('SELECT * FROM plays ORDER BY played_at DESC, id DESC LIMIT ?').all(limit);
@@ -115,7 +131,7 @@ function getLibraryStats() {
 }
 
 module.exports = {
-  getMessages, addMessage, addPlay, getRecentPlays,
+  getMessages, addMessage, addPlay, getRecentPlays, playsOn, libraryItem,
   getPref, setPref, setNowPlaying, getNowPlaying,
   searchLibrary, getRandomFromLibrary, getLibraryStats,
 };

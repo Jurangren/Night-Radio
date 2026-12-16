@@ -1,10 +1,4 @@
-/* ============================================================
-   TENDER NIGHT RADIO — 播放器
-   电台由服务端自己播出（按时间推进），这个页面只能：
-     · 连上 / 断开 那条直播流
-     · 看当前在播什么、歌词、队列、DJ 对话
-     · 改设置（热加载）
-   ============================================================ */
+/* Tender Night Radio · station, queue, lyrics, DJ and listening history */
 (() => {
 'use strict';
 
@@ -38,7 +32,6 @@ async function api(path, opts = {}) {
 }
 
 const S = {
-  connected: false,      // 是否连着直播流
   state: null,           // /api/radio/now 快照
   stateAt: 0,            // 收到快照时的本地时间（用于插值进度）
   queued: [],            // 即将播放（st.queue 的副本）
@@ -49,14 +42,14 @@ const S = {
   volume: clamp(ls.get('vol', 0.62), 0, 1),
   qtab: 'queue',
   qfilter: '',
-  tab: ls.get('tab', 'queue'),
+  focus: '',
   messages: [],
+  historyStart: 0,
   chatBusy: false,
   lyric: [],
   lyricAt: -1,
   lyricFor: '',
-  lyricLoadingFor: '',
-  lyricRetryId: '',
+  lyricRequested: false,
   lyricRetryAt: 0,
   lib: { offset: 0, query: '', total: 0, songs: [], loading: false, on: false, seq: 0, loaded: false },
   log: { hist: [], msgs: [] },
@@ -69,53 +62,10 @@ const S = {
   lastTrackId: '',
   mediaFor: '',
   queueSig: '',
-  running: false,
 };
 
-const audio = new Audio();
-audio.preload = 'none';
-audio.volume = S.volume;
-
-/* ================= 流连接 ================= */
-let streamRetry = null;
-
-function startAudio() {
-  clearTimeout(streamRetry);
-  audio.src = '/api/radio/stream?t=' + Date.now();
-  const p = audio.play();
-  if (p && p.catch) p.catch(err => {
-    if (!S.connected) return;
-    if (err && err.name === 'NotAllowedError') {
-      // 浏览器自动播放策略：恢复成“未连接”，让用户再点一次
-      S.connected = false;
-      renderConnection();
-      setOrder();
-      toast('浏览器阻止了播放，请再点一次播放键');
-    }
-  });
-}
-
-function connectStream() {
-  if (S.connected) return;
-  S.connected = true;
-  startAudio();
-  renderConnection();
-  setOrder();
-}
-
-function disconnectStream() {
-  S.connected = false;
-  clearTimeout(streamRetry);
-  audio.pause();
-  audio.removeAttribute('src');
-  audio.load();
-  renderConnection();
-  setOrder();
-}
-
-function toggleStream() {
-  if (S.connected) disconnectStream(); else connectStream();
-}
+const receiver = createReceiver({ $, api, ls, toast, volume: () => S.volume });
+const icon = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 /* ================= 渲染：当前播放 ================= */
 function coverUrl(item) {
@@ -123,15 +73,41 @@ function coverUrl(item) {
   return item.cover || (S.covers.get(String(item.id))?.cover) || '';
 }
 
-function paintCover(item, imgSel, fallbackSel, boxSel) {
-  const url = coverUrl(item);
-  const img = $(imgSel), box = boxSel ? $(boxSel) : null, fb = fallbackSel ? $(fallbackSel) : null;
-  if (img) {
-    if (url) { if (img.getAttribute('src') !== url) img.src = url; img.style.display = ''; }
-    else { img.removeAttribute('src'); img.style.display = 'none'; }
+function paintCover() {
+  const track = S.state?.track;
+  const url = coverUrl(track);
+  const cover = $('#cover');
+  if (url && cover.dataset.art !== url) {
+    cover.dataset.art = url;
+    cover.hidden = true;
+    cover.onload = () => { cover.hidden = false; };
+    cover.onerror = () => {
+      if (cover.getAttribute('src') !== url) cover.src = url;
+      else cover.hidden = true;
+    };
+    cover.src = url.replace('?param=320y320', '?param=800y800');
+  } else if (!url && cover.dataset.art) {
+    delete cover.dataset.art;
+    cover.onload = cover.onerror = null;
+    cover.hidden = true;
+    cover.removeAttribute('src');
   }
-  if (box) box.classList.toggle('no-art', !url);
-  if (fb) fb.style.display = url ? 'none' : '';
+  const media = JSON.stringify([track?.id, url]);
+  if (media !== S.mediaFor) {
+    S.mediaFor = media;
+    updateMediaSession(track);
+  }
+}
+
+// Decorative peaks; only the fill is time-based. This is a live, read-only timeline.
+function drawTimeline() {
+  const peaks = [];
+  for (let i = 0; i < 96; i++) {
+    const envelope = .65 + .2 * Math.sin(i*.39) + .15 * Math.sin(i*.19);
+    const height = 3 + Math.abs(Math.sin(i*32.9) * Math.cos(i*1.27)) * 34 * envelope;
+    peaks.push(`<rect x="${i*4}" y="${20-height/2}" width="2.45" height="${height}" rx="1.2"/>`);
+  }
+  $('#seek').innerHTML = `<svg viewBox="0 0 382 40" preserveAspectRatio="none" aria-hidden="true"><defs><g id="peaks">${peaks.join('')}</g><clipPath id="elapsed"><rect id="fill" width="0" height="40"/></clipPath></defs><use href="#peaks" fill="currentColor"/><use href="#peaks" fill="var(--accent)" clip-path="url(#elapsed)"/></svg>`;
 }
 
 // 服务端快照 + 本地时间插值：进度条/歌词在两次轮询之间也能平滑推进
@@ -151,74 +127,65 @@ function renderNow() {
   const isTalk = st.status === 'talk';
   const title = isTalk ? (st.text || 'DJ 播报').slice(0, 40) + (String(st.text || '').length > 40 ? '…' : '')
     : (track?.name || '等待调频');
-  const artist = isTalk ? 'DJ · AI DJ' : (track ? [track.artist, track.album].filter(Boolean).join(' · ') : '服务端正在准备下一首');
+  const artist = isTalk ? 'Tender Night Radio · DJ 播报' : (track ? [track.artist, track.album].filter(Boolean).join(' · ') : '服务端正在准备下一首');
 
   $('#title').textContent = title;
+  $('#title').title = isTalk ? st.text : title;
   $('#artist').textContent = artist;
-  $('#context').textContent = isTalk ? 'DJ TALK' : (track ? `正在播放 · ${track.artist || '—'}` : 'TENDER NIGHT RADIO');
-  $('#infoBars').hidden = !(S.connected && (st.status === 'playing' || isTalk));
-
-  paintCover(isTalk ? null : track, '#cover', '#coverFallback', '#coverBtn');
-  const halo = $('#haloArt');
-  const hurl = isTalk ? '' : coverUrl(track);
-  if (hurl) { if (halo.getAttribute('src') !== hurl) halo.src = hurl; } else halo.removeAttribute('src');
-
+  $('#artist').title = artist;
+  $('#context').textContent = isTalk ? 'DJ ON AIR' : track ? 'ON AIR' : 'STANDBY';
+  paintCover();
   document.title = track ? `${track.name} · ${track.artist} — Tender Night Radio` : 'Tender Night Radio · 私人电台';
 
   // 进度（服务端给出 position / duration，本地插值）
   const pos = currentPosition();
   const dur = Number(st.duration) || 0;
   const ratio = dur ? clamp(pos / dur, 0, 1) : 0;
-  const seek = $('#seek');
-  if (seek) {
-    seek.value = String(pos);
-    seek.max = String(dur || 1);
-    seek.disabled = true;              // 不能拖动：电台是直播流
-    seek.style.setProperty('--music-progress', `${ratio * 100}%`);
-  }
+  $('#fill').setAttribute('width', String(382 * ratio));
+  $('#seek').setAttribute('aria-valuenow', String(Math.round(100 * ratio)));
+  $('#seek').setAttribute('aria-valuetext', `${fmt(pos)} / ${fmt(dur)}`);
   $('#cur').textContent = fmt(pos);
   $('#dur').textContent = dur ? fmt(dur) : '–:––';
-  $('#playRing').style.setProperty('--music-progress', `${ratio * 100}%`);
-
-  $('#stage').dataset.playing = String(S.connected && st.status === 'playing');
-  renderConnection();
   renderLyricsFor(track);
-  if (track && String(track.id) !== S.mediaFor) { S.mediaFor = String(track.id); updateMediaSession(track); }
   renderQueue();
-  // 当前曲目 / 队列歌曲缺封面时补拉
-  ensureCovers([ ...(track ? [track] : []), ...S.queued ], () => renderNow());
+  if (dur && dur-pos <= 20 && S.queued[0]) {
+    const next = S.queued[0];
+    loadLines(String(next.id)).catch(() => {});
+    if (coverUrl(next)) {
+      const src = coverUrl(next).replace('?param=320y320','?param=800y800');
+      if (preArt.getAttribute('src') !== src) preArt.src = src;
+    }
+  }
+  // 筛选或查看历史时，当前曲目可能不在列表中。
+  ensureCovers(track ? [track] : []);
 }
 
-function renderConnection() {
-  const btn = $('#play');
-  const icon = $('#playIcon use');
-  const label = S.connected ? '断开直播' : '连接直播';
-  if (icon) icon.setAttribute('href', S.connected ? '#i-pause' : '#i-play');
-  btn.title = label;
-  btn.setAttribute('aria-label', label);
-  btn.classList.toggle('loading', false);
-}
-
-function setOrder() {
-  const st = S.state || {};
-  const el = $('#order');
-  if (!el) return;
-  if (!S.connected) { el.innerHTML = '未连接 · 按中间的按钮收听直播'; return; }
-  if (!st.status || st.status === 'idle') { el.innerHTML = '直播准备中 · 稍等片刻'; return; }
-  if (st.status === 'talk') { el.innerHTML = '<b>DJ</b> 正在说话 · 之后进入下一首'; return; }
-  const total = (S.queued.length || 0) + 1;
-  el.innerHTML = `顺序播出 · <b>1</b> / ${total} · 服务端自主播放`;
+const preArt = new Image();
+const lyricsCache = new Map();
+function loadLines(id) {
+  const cached = lyricsCache.get(id);
+  if (cached && cached.expires > Date.now()) return cached.request;
+  if (lyricsCache.size >= 6) lyricsCache.delete(lyricsCache.keys().next().value);
+  const entry = {expires:Infinity};
+  entry.request = api(`/api/lyrics/${encodeURIComponent(id)}`).then(data => data.lines || [])
+    .catch(err => { entry.expires = Date.now()+5000; throw err; });
+  lyricsCache.set(id,entry);
+  return entry.request;
 }
 
 /* ================= 队列 / 最近播出 ================= */
-function rowHtml(item, i, { selected = false, num = null } = {}) {
+function rowHtml(item, i, { selected = false, num = null, editable = false } = {}) {
   const url = coverUrl(item);
+  const hint = selected ? '正在播出' : '设为下一首';
+  const length = Number(item.duration) || S.covers.get(String(item.id))?.duration;
   return `<li ${selected ? 'data-selected="true"' : ''}>
-    <button type="button" class="q-row" ${selected ? 'aria-current="true"' : ''} data-qid="${esc(item.id || '')}" title="${esc(item.name || '')}">
-      <span class="q-num">${num != null ? String(num).padStart(2, '0') : (selected ? '<span class="bars"><i></i><i></i><i></i><i></i></span>' : '')}</span>
+    <button type="button" class="q-row" ${selected ? 'aria-current="true"' : ''} data-qid="${esc(item.id || '')}" title="${hint} · ${esc(item.name || '')}">
+      <span class="q-num">${selected ? '<span class="bars"><i></i><i></i><i></i><i></i></span>' : String(num ?? i+1).padStart(2,'0')}</span>
       <span class="q-thumb">${url ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<svg class="ic"><use href="#i-disc"/></svg>'}</span>
       <span class="q-copy"><strong>${esc(item.name || '—')}</strong><small>${esc(item.artist || '—')}</small></span>
+      <span class="q-duration">${length ? fmt(length) : '–:––'}</span>
     </button>
+    ${editable && !selected ? `<button class="jump" data-now="${esc(item.id)}" title="立即切到这首" aria-label="立即切到 ${esc(item.name)}">${icon('skip')}</button>` : ''}
   </li>`;
 }
 
@@ -229,6 +196,9 @@ function renderQueue() {
   const isHist = S.qtab === 'history';
   const queue = Array.isArray(S.queued) ? S.queued : [];
   const source = isHist ? S.history : [ ...(st.track ? [st.track] : []), ...queue ];
+  $('#skip').disabled = !queue.length || changingQueue;
+  const hint = st.preloaded === queue[0]?.id && queue.length ? '下一首已就绪' : '点选歌曲，设为下一首';
+  if ($('#queueHint').textContent !== hint) $('#queueHint').textContent = hint;
   const q = S.qfilter.trim().toLowerCase();
   const rows = source
     .map((item, i) => ({ item, i }))
@@ -236,27 +206,26 @@ function renderQueue() {
 
   // 内容签名没变就不重写 DOM（否则每秒轮询会打断滚动与点击）
   const sig = (isHist ? 'h|' : 'q|') + q + '|' + rows.map(({ item, i }) =>
-    [item.id, item.name, item.artist, coverUrl(item), i === 0 && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
+    [item.id, item.name, item.artist, item.duration, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
   ).join('|');
   if (sig !== S.queueSig) {
     S.queueSig = sig;
     const scrollTop = list.scrollTop;
     list.innerHTML = rows.length
       ? rows.map(({ item, i }) => rowHtml(item, i, {
-          selected: !isHist && i === 0,
-          num: isHist ? null : i + 1,
+          selected: !isHist && !!st.track && i === 0,
+          num: isHist ? null : i + 1, editable: !isHist,
         })).join('')
-      : `<li class="q-empty">${isHist ? '还没有播出记录' : '队列是空的，等一下会让 DJ 补歌'}</li>`;
+      : `<li class="q-empty">${q ? '没有匹配的歌曲或歌手' : isHist ? '还没有播出记录' : '暂无歌曲，可以让 DJ 再排一批'}</li>`;
     list.scrollTop = scrollTop;
   }
 
   $('#qCount').textContent = String(queue.length + (st.track ? 1 : 0));
   $('#hCount').textContent = String(S.history.length);
-  setOrder();
-  ensureCovers(source, () => renderQueue());
+  ensureCovers(source);
 }
 
-function ensureCovers(items, rerender) {
+function ensureCovers(items) {
   const ids = [...new Set((items || [])
     .filter(it => it && it.id && !coverUrl(it) && !S.covers.has(String(it.id)) && !S.coverPending.has(String(it.id)))
     .filter(it => !(S.coverMiss.get(String(it.id)) > Date.now() - 60000))
@@ -276,47 +245,52 @@ function ensureCovers(items, rerender) {
     .catch(() => { ids.forEach(id => S.coverMiss.set(id, Date.now())); })
     .finally(() => {
       ids.forEach(id => S.coverPending.delete(id));
-      if (typeof rerender === 'function') rerender();
+      // A single request can supply the sleeve, queue, library and history.
+      paintCover();
+      const changed = new Set(ids.filter(id => S.covers.has(id)));
+      for (const row of $$('[data-qid]')) {
+        const id = row.dataset.qid;
+        if (!changed.has(id)) continue;
+        const meta = S.covers.get(id);
+        const img = new Image();
+        img.loading = 'lazy'; img.alt = ''; img.src = meta.cover;
+        $('.q-thumb', row).replaceChildren(img);
+        if (meta.duration) $('.q-duration', row).textContent = fmt(meta.duration);
+      }
+      if (ids.length === 60) ensureCovers(items);
     });
 }
 
 /* ================= 歌词 ================= */
-function parseLrc(text) {
-  const out = [];
-  for (const line of String(text || '').split('\n')) {
-    const m = line.match(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)/);
-    if (!m) continue;
-    const t = Number(m[1]) * 60 + Number(m[2]) + Number('0.' + (m[3] || 0));
-    const content = (m[4] || '').trim();
-    if (!content) continue;
-    if (/^(作词|作曲|编曲|制作人?|出品|监制|词|曲|混音|母带|吉他|贝斯|鼓|键盘|和声|录音|发行)\s*[:：]/.test(content)) continue;
-    out.push({ t, text: content });
-  }
-  return out.sort((a, b) => a.t - b.t);
-}
-
+let lyricVersion = 0;
 function renderLyricsFor(track) {
-  if (!track) { S.lyric = []; S.lyricFor = ''; S.lyricAt = -1; renderLyrics(); return; }
-  const id = String(track.id);
-  if (S.lyricFor === id || S.lyricLoadingFor === id) return;
-  if (S.lyricRetryId === id && Date.now() < S.lyricRetryAt) return;
-  S.lyricLoadingFor = id;
-  S.lyric = [];
-  S.lyricAt = -1;
+  const id = track ? String(track.id) : '';
+  if (S.lyricFor !== id) {
+    ++lyricVersion;
+    S.lyricFor = id;
+    S.lyric = [];
+    S.lyricAt = -1;
+    S.lyricRequested = false;
+    S.lyricRetryAt = 0;
+  } else if (S.lyricRequested || Date.now() < S.lyricRetryAt) return;
+  if (!id) {
+    const text = S.state?.text || '等待下一首歌';
+    if ($('#lyricsLines').textContent !== text) renderLyrics(text);
+    return;
+  }
+  const version = lyricVersion;
+  S.lyricRequested = true;
   renderLyrics('正在载入歌词…');
-  api(`/api/lyrics/${encodeURIComponent(id)}`)
-    .then(d => {
-      if (S.state?.track && String(S.state.track.id) !== id) return;   // 已经换歌了
-      S.lyricFor = id;
-      S.lyricLoadingFor = '';
-      S.lyric = parseLrc(d.lyric);
+  loadLines(id)
+    .then(lines => {
+      if (version !== lyricVersion) return;
+      S.lyric = lines;
       renderLyrics();
       syncLyrics();
     })
     .catch(() => {
-      if (S.lyricLoadingFor !== id) return;
-      S.lyricLoadingFor = '';
-      S.lyricRetryId = id;
+      if (version !== lyricVersion) return;
+      S.lyricRequested = false;
       S.lyricRetryAt = Date.now() + 30000;
       renderLyrics('歌词加载失败');
     });
@@ -325,16 +299,18 @@ function renderLyricsFor(track) {
 function renderLyrics(emptyText) {
   const pane = $('#lyricsLines');
   if (!pane) return;
+  $('#lyricType').textContent = S.lyric.some(l=>l.translation) ? '原文 / 中文' : '';
   if (!S.lyric.length) {
     pane.innerHTML = `<div class="lyrics-empty"><svg class="ic"><use href="#i-mic"/></svg><span>${esc(emptyText || '这首歌没有歌词')}</span></div>`;
     return;
   }
-  pane.innerHTML = S.lyric.map((l, i) => `<button type="button" data-lt="${l.t}">${esc(l.text)}</button>`).join('');
+  pane.innerHTML = S.lyric.map(l => `<button type="button" data-lt="${l.t}"><span>${esc(l.text)}</span>${l.translation ? `<small>${esc(l.translation)}</small>` : ''}</button>`).join('');
+  pane.scrollTop = 0;
   S.lyricAt = -1;
 }
 
 function syncLyrics() {
-  if (S.tab !== 'lyrics' || !S.lyric.length) return;
+  if (S.page || !S.lyric.length || !$('#lyricsLines').clientHeight) return;
   const st = S.state || {};
   const t = st.status === 'playing' ? currentPosition() : -1;
   let idx = -1;
@@ -355,46 +331,67 @@ function syncLyrics() {
 }
 
 /* ================= DJ 对话 ================= */
+function bubble(m) {
+  const mine = m.role === 'user';
+  const avatar = `<button class="avatar" type="button" data-voice="idle" title="朗读这条回复" aria-label="朗读这条回复">${icon('volume-2')}</button>`;
+  return `<div class="bubble${mine ? ' me' : ''}">${mine || m.busy ? '' : avatar}<div class="message">${esc(String(m.content || '').trim())}</div></div>`;
+}
+
 function renderDj() {
   const box = $('#djLog');
-  if (!box) return;
-  const parts = S.messages.map(m => `<div class="bubble ${m.role === 'user' ? 'me' : ''}">
-      <small>${m.role === 'user' ? '你' : 'DJ'}</small>${esc(m.content || '')}</div>`);
-  if (!S.messages.length) {
-    parts.push(`<div class="bubble"><small>DJ</small>${esc((S.state?.say) || '电台已就绪。想听什么就说，我把它排进下一轮。')}</div>`);
+  receiver.stopVoice();
+  const parts = S.messages.slice(S.historyStart).map(bubble);
+  if (S.historyStart) {
+    parts.unshift('<button class="earlier" type="button"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>查看更早的对话</button>');
   }
-  if (S.chatBusy) parts.push(`<div class="bubble typing"><small>DJ</small>正在想…</div>`);
+  if (!parts.length) parts.push(bubble({ content: S.state?.say || '想听什么？告诉我一首歌，或选一种心情。' }));
+  if (S.chatBusy) parts.push(bubble({ content: '正在想…',busy:true }));
   box.innerHTML = parts.join('');
-  box.scrollTop = box.scrollHeight;
+  $('#askForm button').disabled = S.chatBusy;
+  $$('#moods button').forEach(b => { b.disabled = S.chatBusy; });
+  // Show the start of a long reply, not a disconnected fragment at its end.
+  const last = box.lastElementChild;
+  const top = last.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  const bottom = box.scrollHeight - box.clientHeight;
+  const previous = last.previousElementSibling;
+  const pairTop = previous?.classList.contains('me') ? previous.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop : top;
+  box.scrollTop = bottom < pairTop ? bottom : Math.max(0,pairTop - 12);
 }
 
 async function sendChat(text) {
   text = String(text || '').trim();
   if (!text || S.chatBusy) return;
   S.chatBusy = true;
+  let readReply = false;
   const input = $('#askInput');
-  if (input) input.value = '';
+  if (input && input.value.trim() === text) input.value = '';
   S.messages.push({ role: 'user', content: text });
   renderDj();
   try {
     const data = await api('/api/chat', { method: 'POST', body: { message: text } });
+    readReply = !!data.say;
     const items = Array.isArray(data.items) ? data.items : [];
     if (data.say) S.messages.push({ role: 'assistant', content: data.say });
     else if (items.length) S.messages.push({ role: 'assistant', content: `已经把 ${items.length} 首排进下一轮了。` });
-    if (items.length) toast(`已排入 ${items.length} 首`);
+    if (data.radio) applyState(data.radio);
+    const count = data.queued ?? items.length;
+    if (data.actions?.length) toast('DJ 已调整电台队列');
+    else if (items.length) toast(count ? `已排入 ${count} 首` : '没有新增歌曲');
     await refreshState();
   } catch (e) {
     S.messages.push({ role: 'assistant', content: `我没听清：${e.message}` });
   } finally {
     S.chatBusy = false;
     renderDj();
+    if (readReply) receiver.speak($('#djLog .bubble:last-child [data-voice]'),true);
   }
 }
 
 async function loadMessages() {
   try {
     const rows = await api('/api/messages?limit=40');
-    if (Array.isArray(rows) && rows.length) {
+    if (!S.chatBusy && !S.messages.length && Array.isArray(rows) && rows.length) {
+      S.historyStart = Math.max(0, rows.findLastIndex(m => m.role === 'user'));
       S.messages = rows.map(r => ({ role: r.role, content: r.content }));
     }
   } catch {}
@@ -407,14 +404,21 @@ function applyState(st) {
   if (!st || typeof st !== 'object') return;
   const t = Number(st.serverTime) || 0;
   // 单调守卫：轮询响应与 WS 推送可能乱序到达，旧快照不允许覆盖新快照
-  if (S.state && Number(S.state.serverTime) && t && t < Number(S.state.serverTime)) return;
+  if (S.state && t && t < S.state.serverTime) return;
+  if (S.state && st.station === S.state.station && st.seq <= S.state.seq) return;
+  if (S.state && (S.state.station !== st.station || S.state.cut !== st.cut)) receiver.retune();
+  const changedSay = S.state?.say !== st.say;
   S.state = st;
+  if (changedSay && !S.messages.length) renderDj();
   S.stateAt = Date.now();
   S.queued = Array.isArray(st.queue) ? st.queue : [];
   const trackId = st.status === 'playing' && st.track ? String(st.track.id) : '';
   if (trackId && trackId !== S.lastTrackId) {
     S.lastTrackId = trackId;
     scheduleHistoryReload();
+    if (S.page === 'timeline' && $('#day').value === localDay()) loadTimeline();
+    if (S.page === 'log') loadLog();
+    if (S.page === 'settings' || S.page === 'library') loadStats();
   }
   renderNow();
 }
@@ -447,43 +451,78 @@ async function loadHistory() {
 }
 
 /* ================= 视图切换 ================= */
-function setTab(tab) {
-  if (tab !== 'queue' && tab !== 'lyrics' && tab !== 'dj') tab = 'queue';
-  S.tab = tab;
-  ls.set('tab', tab);
-  $$('.tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
-  const show = { queue: 'paneQueue', lyrics: 'paneLyrics', dj: 'paneDj' };
-  for (const [key, id] of Object.entries(show)) { const el = $('#' + id); if (el) el.hidden = key !== tab; }
-  if (tab === 'lyrics') {
-    const tr = S.state?.track;
-    if (tr) renderLyricsFor(tr);
-    syncLyrics();
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+function enter(el, direction = 1) {
+  if (motion.matches || !el.animate) return;
+  el.animate([{opacity:0,transform:`translateY(9px) translateX(${direction*16}px)`},{opacity:1,transform:'none'}],
+    {duration:310,easing:'cubic-bezier(.2,.7,.25,1)'});
+}
+
+function focusPanel(id) {
+  S.focus = id === S.focus ? '' : id;
+  for (const el of $$('.views > section')) {
+    const full = S.focus === el.id;
+    el.hidden = !!S.focus && !full;
+    const btn = $('.enlarge',el);
+    btn.innerHTML = icon(full ? 'shrink' : 'expand');
+    btn.title = full ? '返回总览' : '展开' + $('h2',el).textContent;
+    btn.setAttribute('aria-label',btn.title);
+    if (full) enter(el);
   }
-  if (tab === 'dj') renderDj();
-  const ic = $('#viewToggleIcon use');
-  if (ic) ic.setAttribute('href', tab === 'queue' ? '#i-mic' : tab === 'lyrics' ? '#i-sparkles' : '#i-list-music');
+  $('.views').classList.toggle('expanded', !!S.focus);
+  $('#stage').dataset.focus = S.focus;
+  $('#viewToggle').setAttribute('aria-pressed',String(S.focus === 'paneLyrics'));
+  S.lyricAt = -1;
+  syncLyrics();
+  if (matchMedia('(max-width:799px)').matches && S.focus) $('.views').scrollIntoView({block:'nearest'});
+}
+
+function updateNav() {
+  const a = $('.nav [aria-current]');
+  if (!a || !a.offsetWidth) return;
+  $('#drawer').style.setProperty('--from', `${a.offsetLeft}px`);
+  $('#drawer').style.setProperty('--size', `${a.offsetWidth}px`);
 }
 
 function openPage(page, fromHash = false) {
-  if (page && !['library', 'log', 'settings'].includes(page)) page = null;
+  if (page && !['library', 'timeline', 'log', 'settings'].includes(page)) page = null;
   page = page || null;
+  const old = S.page;
   S.page = page;
-  for (const p of ['Library', 'Log', 'Settings']) {
+  receiver.toggleTimer(false);
+  for (const p of ['Library', 'Timeline', 'Log', 'Settings']) {
     const el = $(`#page${p}`);
     if (el) el.hidden = page !== p.toLowerCase();
   }
-  $('#stage').style.display = page ? 'none' : '';
+  $('#stage').hidden = !!page;
+  $$('.nav a').forEach(a => {
+    if (a.hash === '#/' + (page || '')) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  updateNav();
+  if (!page) { S.lyricAt = -1; syncLyrics(); }
+  if (old !== page) {
+    const order = [null,'library','timeline','log','settings'];
+    enter(page ? $('.page:not([hidden])') : $('#stage'),Math.sign(order.indexOf(page)-order.indexOf(old)));
+    window.scrollTo(0,0);
+  }
+  if (page === 'timeline') loadTimeline();
   if (!fromHash) {
     const h = page ? '#/' + page : '#/';
     if (location.hash !== h) { try { history.replaceState(null, '', h); } catch { location.hash = h; } }
   }
+  if (old !== page && (page === 'settings' || page === 'library')) loadStats();
   if (page === 'library') { if (!S.lib.on) { S.lib.on = true; loadLibrary(true); } }
   if (page === 'log') loadLog();
   if (page === 'settings') loadSettings();
   closeDrawer();
 }
 
-function closeDrawer() { S.drawOpen = false; const el = $('#drawer'); if (el) el.hidden = true; }
+function closeDrawer() {
+  S.drawOpen = false;
+  $('#drawer').classList.remove('open');
+  $('#btnMenu').setAttribute('aria-expanded', 'false');
+}
 
 /* ================= 曲库 ================= */
 async function loadLibrary(reset) {
@@ -506,12 +545,10 @@ async function loadLibrary(reset) {
     S.lib.total = Number(data.total) || S.lib.songs.length;
     S.lib.offset += (data.songs || []).length;
     S.lib.loaded = true;
-    renderLibrary();
   } catch (e) {
     if (seq === S.lib.seq) toast(`曲库读取失败：${e.message}`);
   } finally {
-    if (seq === S.lib.seq) S.lib.loading = false;
-    if (reset) renderLibrary();
+    if (seq === S.lib.seq) { S.lib.loading = false; renderLibrary(); }
   }
 }
 
@@ -525,7 +562,7 @@ function renderLibrary(loading = false) {
     ? '加载中…'
     : `已加载 ${S.lib.songs.length} / ${S.lib.total}`;
   $('#libMore').style.display = S.lib.songs.length >= S.lib.total ? 'none' : '';
-  ensureCovers(S.lib.songs, () => renderLibrary());
+  ensureCovers(S.lib.songs);
 }
 
 /* ================= 记录 ================= */
@@ -533,13 +570,12 @@ function renderLog() {
   const list = $('#logList');
   const chat = $('#chatLog');
   if (!list || !chat) return;
-  list.innerHTML = (S.log.hist || []).map(r => rowHtml({
+  list.innerHTML = (S.log.hist || []).map((r,i) => rowHtml({
     id: String(r.song_id), name: r.song_name, artist: r.artist,
-  }, 0)).join('') || `<li class="q-empty">还没有播出记录</li>`;
-  chat.innerHTML = (S.log.msgs || []).map(m => `<div class="bubble ${m.role === 'user' ? 'me' : ''}">
-    <small>${m.role === 'user' ? '你' : 'DJ'}</small>${esc(m.content || '')}</div>`).join('')
+  }, i)).join('') || `<li class="q-empty">还没有播出记录</li>`;
+  chat.innerHTML = S.log.msgs.map(bubble).join('')
     || '<div class="q-empty">还没有说过话</div>';
-  ensureCovers((S.log.hist || []).map(r => ({ id: String(r.song_id) })), () => renderLog());
+  ensureCovers((S.log.hist || []).map(r => ({ id: String(r.song_id) })));
 }
 
 async function loadLog() {
@@ -599,7 +635,7 @@ async function loadSettings() {
     const minEl = $('#autoMin');
     if (minEl) minEl.textContent = String(eff.autoFillMin || 4);
     set('#setVol', Math.round(S.volume * 100));
-    $('#setVolVal').textContent = Math.round(S.volume * 100);
+    $('#setVolVal').textContent = `${Math.round(S.volume * 100)}%`;
     if (S.stats) {
       $('#setLib').textContent = Number(S.stats.total || 0).toLocaleString('en-US');
       $('#setPlays').textContent = Number(S.stats.plays || 0).toLocaleString('en-US');
@@ -676,12 +712,14 @@ async function loadStats() {
       chips.innerHTML = (S.stats.topArtists || []).slice(0, 12)
         .map(a => `<button type="button" data-artist="${esc(a.artist)}">${esc(a.artist)}<em>${a.cnt}</em></button>`).join('');
     }
-    if (S.page === 'settings') loadSettings();
+    $('#setLib').textContent = S.stats.total.toLocaleString();
+    $('#setPlays').textContent = S.stats.plays.toLocaleString();
   } catch {}
 }
 
 function updateMediaSession(track) {
-  if (!('mediaSession' in navigator) || !track) return;
+  if (!('mediaSession' in navigator)) return;
+  if (!track) { navigator.mediaSession.metadata = null; return; }
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.name || '', artist: track.artist || '',
@@ -702,19 +740,113 @@ function toast(msg, ms = 2400) {
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
 
+let changingQueue = false;
+async function editQueue(type,id) {
+  if (changingQueue) return;
+  changingQueue = true;
+  $('#skip').disabled = true;
+  try {
+    const data = await api('/api/radio/control', {method:'POST',body:{type,id,startedAt:S.state?.startedAt}});
+    applyState(data.radio);
+    if (type === 'skip' || type === 'now') toast(`已切至《${data.radio.track?.name}》`);
+    else if (data.queued === 0 && type === 'request') toast('这首歌正在播出');
+    else {
+      toast(`下一首 · ${data.radio.queue[0]?.name || '已更新'}`);
+      if (S.qtab === 'queue' && !S.qfilter) $('#qList').scrollTop = 0;
+    }
+  } catch (e) { toast(e.message); refreshState(); }
+  finally { changingQueue = false; $('#skip').disabled = !S.queued.length; }
+}
+
+function localDay(date = new Date()) {
+  return [date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+}
+let timelineSeq = 0;
+async function loadTimeline() {
+  const input = $('#day');
+  input.max = localDay();
+  if (!input.value || input.value > input.max) input.value = input.max;
+  const day = input.value, seq = ++timelineSeq;
+  $('#tomorrow').disabled = day === input.max;
+  $('#dayTitle').textContent = day === input.max ? '今天的播出' : `${day.slice(5,7)} 月 ${day.slice(8)} 日`;
+  const list = $('#dayList');
+  const reset = list.dataset.day !== day;
+  if (reset) { list.textContent = '正在读取…'; $('#hours').replaceChildren(); $('#dayCount').textContent = ''; }
+  try {
+    const {plays} = await api('/api/timeline?day='+day);
+    if (seq !== timelineSeq) return;
+    const groups = new Map();
+    for (const row of plays) {
+      const hour = row.time.slice(0,2);
+      if (!groups.has(hour)) groups.set(hour,[]);
+      groups.get(hour).push(row);
+    }
+    $('#dayCount').textContent = `${plays.length} 次播出 · ${new Set(plays.map(row=>row.artist)).size} 位艺人`;
+    $('#hours').innerHTML = [...groups].map(([hour,rows])=>`<button data-hour="${hour}">${hour}:00 <span>${rows.length}</span></button>`).join('');
+    const previous = list.scrollTop;
+    list.innerHTML = [...groups].map(([hour,rows])=>`<section id="hour-${hour}"><h3>${hour}:00</h3><ol>${rows.map(row=>`<li><time>${row.time}</time><div><strong>${esc(row.song_name)}</strong><small>${esc([row.artist,row.album].filter(Boolean).join(' · '))}</small></div></li>`).join('')}</ol></section>`).join('') || '<div class="q-empty">这一天还没有播出记录</div>';
+    list.dataset.day = day;
+    list.scrollTop = reset ? 0 : previous;
+  } catch (e) { if (seq === timelineSeq) list.textContent = '读取失败：'+e.message; }
+}
+
+function bindSleeve() {
+  const sleeve = $('#coverBtn');
+  sleeve.addEventListener('pointermove', e => {
+    if (motion.matches || e.pointerType === 'touch') return;
+    const r = sleeve.getBoundingClientRect();
+    const x = (e.clientX-r.left)/r.width-.5, y = (e.clientY-r.top)/r.height-.5;
+    sleeve.style.setProperty('--tilt',`rotateX(${-y*15}deg) rotateY(${x*16}deg)`);
+    sleeve.style.setProperty('--spin',`${x*70+y*130}deg`);
+    sleeve.style.setProperty('--light',`${(x+.5)*100}% ${(y+.5)*100}%`);
+  });
+  sleeve.addEventListener('pointerleave',()=>sleeve.removeAttribute('style'));
+}
+
 /* ================= 事件绑定 ================= */
 function bind() {
-  // 连接 / 断开直播
-  $('#play').addEventListener('click', () => toggleStream());
-  $('#coverBtn').addEventListener('click', () => setTab(S.tab === 'queue' ? 'lyrics' : 'queue'));
+  bindSleeve();
+  $('#day').addEventListener('change', loadTimeline);
+  $('#today').onclick = () => { $('#day').value = localDay(); loadTimeline(); };
+  for (const [id,step] of [['yesterday',-1],['tomorrow',1]]) {
+    $('#'+id).onclick = () => {
+      const date = new Date($('#day').value+'T12:00:00');
+      date.setDate(date.getDate()+step);
+      $('#day').value = localDay(date); loadTimeline();
+    };
+  }
+  $('#hours').onclick = e => {
+    const btn = e.target.closest('[data-hour]');
+    if (btn) $('#dayList').scrollTo({top:$('#hour-'+btn.dataset.hour).offsetTop,behavior:motion.matches ? 'instant':'smooth'});
+  };
+  window.addEventListener('resize', updateNav);
+  new ResizeObserver(() => { S.lyricAt = -1; syncLyrics(); }).observe($('#lyricsLines'));
+  $('#coverBtn').onclick = $('#viewToggle').onclick = () => focusPanel('paneLyrics');
+  $$('.enlarge').forEach(btn => btn.onclick = () => focusPanel(btn.closest('section').id));
+  $('#fullscreen').hidden = !document.fullscreenEnabled;
+  $('#fullscreen').addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { toast('当前窗口不支持全屏'); }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const label = document.fullscreenElement ? '退出全屏' : '全屏';
+    $('#fullscreen').title = label;
+    $('#fullscreen').setAttribute('aria-label', label);
+    $('#fullscreen use').setAttribute('href', document.fullscreenElement ? '#i-shrink' : '#i-expand');
+  });
+
+  document.addEventListener('error', e => {
+    if (e.target.matches?.('.q-thumb img')) {
+      e.target.parentElement.innerHTML = '<svg class="ic"><use href="#i-disc"/></svg>';
+    }
+  }, true);
 
   // 页签
-  $$('.tabs button').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
-  $('#viewToggle').addEventListener('click', () => {
-    setTab(S.tab === 'queue' ? 'lyrics' : S.tab === 'lyrics' ? 'dj' : 'queue');
-  });
   $$('.q-tabs button').forEach(b => b.addEventListener('click', () => {
     S.qtab = b.dataset.qtab;
+    $('#qList').scrollTop = 0;
     $$('.q-tabs button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
     renderQueue();
   }));
@@ -729,22 +861,32 @@ function bind() {
     S.qfilter = ''; $('#qFilter').value = ''; $('#qFilterClear').hidden = true; renderQueue();
   });
 
-  // 队列里点歌 → 只是提示（不能切歌），服务端会按序播
-  $('#qList').addEventListener('click', (e) => {
-    const row = e.target.closest('.q-row');
-    if (!row) return;
-    const sel = row.closest('li')?.dataset.selected === 'true';
-    if (sel) return;
-    toast('电台是直播流，不能点播切歌；可以跟 DJ 说，让它排到下一轮');
+  $('#skip').onclick = () => editQueue('skip');
+  $('#qList').addEventListener('click', e => {
+    const jump = e.target.closest('[data-now]');
+    if (jump) return editQueue('now',jump.dataset.now);
+    const row = e.target.closest('[data-qid]');
+    if (!row || row.hasAttribute('aria-current')) return;
+    editQueue(S.qtab === 'history' ? 'request' : 'next',row.dataset.qid);
   });
+  $('#logList').onclick = e => {
+    const row = e.target.closest('[data-qid]');
+    if (row) editQueue('request',row.dataset.qid);
+  };
 
   // 再排一批 / 自动续播
-  $('#moreBtn').addEventListener('click', async () => {
+  $('#moreBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    $('span', btn).textContent = '选歌中…';
     try {
       const data = await api('/api/recommend', { method: 'POST', body: {} });
-      toast((data.items || []).length ? `已让 DJ 补了 ${data.items.length} 首` : '已让 DJ 补了一批');
+      if (data.radio) applyState(data.radio);
+      const n = data.queued ?? data.items?.length;
+      toast(n ? `已排入 ${n} 首` : '已更新队列');
       refreshState();
     } catch (e) { toast(`补歌失败：${e.message}`); }
+    finally { btn.disabled = false; $('span', btn).textContent = '再排一批'; }
   });
   $('#autoSwitch').addEventListener('change', async (e) => {
     const v = e.target.checked;
@@ -763,16 +905,18 @@ function bind() {
   // 音量
   const setVol = (v) => {
     S.volume = clamp(v, 0, 1);
-    audio.volume = S.volume;
+    receiver.mix();
     ls.set('vol', S.volume);
     const pct = Math.round(S.volume * 100);
     $('#volVal').textContent = `${pct}%`;
     $('#volRange').value = String(S.volume);
     $('#volRange').style.setProperty('--music-progress', `${pct}%`);
-    const sv = $('#setVol'); if (sv) sv.value = pct;
-    const svv = $('#setVolVal'); if (svv) svv.textContent = pct;
+    $('#setVol').value = pct;
+    $('#setVol').style.setProperty('--music-progress', `${pct}%`);
+    const svv = $('#setVolVal'); if (svv) svv.textContent = `${pct}%`;
     $('#volIcon').setAttribute('href', S.volume === 0 ? '#i-volume-x' : '#i-volume-2');
     $('#muteBtn').title = S.volume === 0 ? '取消静音' : '静音';
+    $('#muteBtn').setAttribute('aria-label', $('#muteBtn').title);
   };
   setVol(S.volume);
   $('#volRange').addEventListener('input', (e) => setVol(Number(e.target.value)));
@@ -783,24 +927,13 @@ function bind() {
   // 更多菜单
   $('#btnMenu').addEventListener('click', () => {
     S.drawOpen = !S.drawOpen;
-    $('#drawer').hidden = !S.drawOpen;
+    $('#drawer').classList.toggle('open', S.drawOpen);
+    $('#btnMenu').setAttribute('aria-expanded', String(S.drawOpen));
   });
-  $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
-  $('#drawerTune').addEventListener('click', async () => {
-    closeDrawer();
-    toast('正在重新调频…');
-    try {
-      const data = await api('/api/recommend', { method: 'POST', body: {} });
-      if ((data.items || []).length) toast(`已排入 ${data.items.length} 首`);
-      refreshState();
-    } catch (e) { toast(`失败：${e.message}`); }
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.timer')) receiver.toggleTimer(false);
+    if (!e.target.closest('#btnMenu')) closeDrawer();
   });
-
-  // 抽屉导航
-  $$('[data-drawer]').forEach(a => a.addEventListener('click', (e) => {
-    e.preventDefault();
-    openPage(a.getAttribute('href').replace('#/', ''));
-  }));
   $$('[data-back]').forEach(b => b.addEventListener('click', () => openPage(null)));
 
   // 浏览器前进/后退
@@ -810,6 +943,14 @@ function bind() {
   });
 
   // DJ 对话
+  $('#djLog').addEventListener('click', e => {
+    if (!e.target.closest('.earlier')) return;
+    const box = e.currentTarget;
+    const distance = box.scrollHeight - box.scrollTop;
+    S.historyStart = 0;
+    renderDj();
+    box.scrollTop = box.scrollHeight - distance - box.clientHeight / 2;
+  });
   $('#askForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat($('#askInput').value); });
   $('#moods').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mood]'); if (!b) return;
@@ -833,7 +974,7 @@ function bind() {
     const row = e.target.closest('.q-row'); if (!row) return;
     const id = row.dataset.qid;
     const item = S.lib.songs.find(s => String(s.id) === String(id));
-    if (item) { setTab('dj'); sendChat(`想听 ${item.name} - ${item.artist}`); }
+    if (item) editQueue('request',id);
   });
 
   // 记录
@@ -878,31 +1019,20 @@ function bind() {
 
   // 键盘
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('input,textarea,select')) return;
-    if (e.code === 'Space') { e.preventDefault(); toggleStream(); }
-    else if (e.key === '1') setTab('queue');
-    else if (e.key === '2') setTab('lyrics');
-    else if (e.key === '3') setTab('dj');
-    else if (e.key === '/') { e.preventDefault(); setTab('dj'); const inp = $('#askInput'); if (inp) inp.focus(); }
-    else if (e.key === 'Escape') {
-      if (S.drawOpen) closeDrawer();
+    if (e.key === 'Escape') {
+      if (!$('#sleepOptions').hidden) receiver.toggleTimer(false);
+      else if (S.drawOpen) closeDrawer();
       else if (S.page) openPage(null);
+      else if (S.focus) focusPanel(S.focus);
+      return;
     }
+    if (S.page || e.target.matches('input,textarea,select') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'Space' && !e.target.closest('button,a')) { e.preventDefault(); receiver.toggle(); }
+    else if (e.key === '1') focusPanel('paneQueue');
+    else if (e.key === '2') focusPanel('paneLyrics');
+    else if (e.key === '3') focusPanel('paneDj');
+    else if (e.key === '/') { e.preventDefault(); if (S.focus && S.focus !== 'paneDj') focusPanel('paneDj'); const inp = $('#askInput'); if (inp) inp.focus(); }
   });
-
-  // 音频事件
-  audio.addEventListener('error', () => {
-    if (!S.connected) return;
-    clearTimeout(streamRetry);
-    streamRetry = setTimeout(() => { if (S.connected) startAudio(); }, 1500);
-  });
-  audio.addEventListener('ended', () => {
-    // 服务端结束了这一段流（例如重启）→ 重新接上
-    if (!S.connected) return;
-    clearTimeout(streamRetry);
-    streamRetry = setTimeout(() => { if (S.connected) startAudio(); }, 500);
-  });
-  audio.addEventListener('playing', renderConnection);
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshState(); });
 }
@@ -928,30 +1058,27 @@ function connectWs() {
 }
 
 /* ================= 启动 ================= */
-async function boot() {
-  S.speak = ls.get('speak', true);
-  S.auto = ls.get('auto', true);
+function boot() {
+  drawTimeline();
   bind();
-  setTab(S.tab || 'queue');
   $('#autoSwitch').checked = S.auto;
-  setOrder();
 
-  await Promise.all([refreshState(), loadHistory(), loadStats(), loadMessages()]);
-  renderDj();
+  const m = location.hash.match(/^#\/(\w+)/);
+  openPage(m?.[1], true);
+  if (S.page !== 'settings') loadSettings();
+  loadMessages().then(renderDj);
+  if (S.page !== 'settings' && S.page !== 'library') loadStats();
+  loadHistory();
+  refreshState();
 
   // 每 1 秒同步服务端的进度（客户端只是"看"，不推进任何东西）
-  S.running = true;
   setInterval(async () => {
-    if (!S.running) return;
     if (document.hidden) return;
     await refreshState();
     syncLyrics();
   }, 1000);
 
   connectWs();
-
-  const m = location.hash.match(/^#\/(\w+)/);
-  if (m && ['library', 'log', 'settings'].includes(m[1])) openPage(m[1], true);
 }
 
 document.addEventListener('DOMContentLoaded', boot);

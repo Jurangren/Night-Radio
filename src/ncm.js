@@ -54,7 +54,7 @@ function lookupLocal(keyword) {
 // level 默认 lossless（无损），代理层会从高到低逐级回退到可用音质
 async function getSongUrl(songId, level = 'lossless') {
   const { data } = await axios.get(`${BASE}/song/url/v1`, {
-    params: { id: songId, level },
+    params: { id: songId, level }, timeout: 12000,
   });
   const item = data.data?.[0];
   if (!item?.url) throw new Error(`无法获取歌曲链接：${songId}`);
@@ -63,7 +63,7 @@ async function getSongUrl(songId, level = 'lossless') {
 
 async function getLyric(songId) {
   const { data } = await axios.get(`${BASE}/lyric`, { params: { id: songId } });
-  return data.lrc?.lyric || '';
+  return { lyric: data.lrc?.lyric || '', translation: data.tlyric?.lyric || '' };
 }
 
 async function getRecommend() {

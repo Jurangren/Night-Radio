@@ -5,7 +5,6 @@ const WebSocket = require('ws');
 const path = require('path');
 
 const router = require('./src/router');
-const state = require('./src/state');
 const scheduler = require('./src/scheduler');
 const radio = require('./src/radio');
 
@@ -47,7 +46,7 @@ app.get('*', (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 scheduler.init();
-radio.start();          // 电台服务端自主开播（前端只连/断流）
+radio.start();          // 电台服务端自主开播，所有收听端共享节目单
 
 server.listen(PORT, () => {
   console.log(`Tender Night Radio 运行中 → http://localhost:${PORT}`);

@@ -58,9 +58,18 @@ Tender Night Radio 是一个由 AI 担任 DJ 的私人音乐电台：它读你�
 
 ---
 
+## 直播工作台
+
+- 首页同时显示队列、同步歌词和 DJ。面板右上角可展开或还原；`1`、`2`、`3` 分别聚焦，`Esc` 返回，`/` 输入点歌。
+- 点击歌曲安排到下一首；行尾切歌图标立即切到指定歌曲。顶部「切歌」直接进入下一首。调序影响整个电台，定时断开和音量只影响本机。
+- 可对 DJ 说「把歌单第 4 首调到下一首」「交换待播第一和第三首」「立即切歌」。调序时会校验歌曲 ID 和请求时的播放状态。
+- 聊天朗读与电台串场独立。开启自动朗读会把新的回复交给已配置的 TTS 服务；消息旁可单独朗读或停止。
+- `#/timeline` 按电台主机本地日期显示全部播放事件，支持日期与小时跳转。同一首多次播出会分别记录。
+- 自动切歌前约 20 秒，服务端预取队首音源、共享转码缓冲，页面预取封面与歌词。节目单变化时重新准备队首。网络慢、音源不可用或临时切歌仍可能需要等待。
+
 ## 快速开始
 
-要求：Node.js 20+、npm；一个可用的网易云音乐账号（扫码登录）；DeepSeek / Fish Audio / OpenWeather 的 key（可选，缺省时会降级）。
+要求：Node.js 22、npm、PATH 中可用的 ffmpeg 和 ffprobe；一个可用的网易云音乐账号（扫码登录）；DeepSeek / Fish Audio / OpenWeather 的 key（可选，缺省时会降级）。
 
 ```bash
 git clone <your-repo> tim-radio
@@ -140,7 +149,9 @@ ncm-server/app.js  (NeteaseCloudMusicApi 代理 + 扫码登录 + 流代理)
 | GET | `/api/covers?ids=` | 批量封面 / 专辑 / 时长 |
 | GET | `/api/history` | 播出历史 |
 | GET | `/api/messages` | 对话记录 |
-| GET | `/api/lyrics/:id` | LRC 歌词 |
+| GET | `/api/lyrics/:id` | 原文、翻译和逐行对齐的 lines |
+| GET | `/api/timeline?day=YYYY-MM-DD` | 按日期查播出记录 |
+| POST | `/api/radio/control` | next / now / skip / swap / move / remove / shuffle / request |
 | POST | `/api/tts` | 按需合成语音（带缓存） |
 | GET | `/api/library` | 曲库分页 / 搜索 |
 | GET | `/api/library/stats` | 曲库统计与艺人标签 |
@@ -149,14 +160,16 @@ ncm-server/app.js  (NeteaseCloudMusicApi 代理 + 扫码登录 + 流代理)
 
 ```
 pwa/
-  index.html      五个视图 + 歌词层 + 请求台 + 底部导航
+  index.html      电台、曲库、时间轴、记录和设置
   style.css       设计令牌、控制台布局、响应式断点（1399 / 900）
   app.js          状态、API、WebSocket、音频、VU、歌词、队列、快捷键
+  receiver.js     直播连接、定时断开、聊天朗读
+  landscape.js    夜景背景
   manifest.json   PWA
   sw.js           离线壳（缓存关闭，避免开发时缓存旧页面）
 ```
 
-桌面快捷键：`Space` 播放/暂停，`←` / `→` 上一首/下一首，`/` 聚焦请求框。
+桌面快捷键：`Space` 连接或断开本机收听，`/` 聚焦请求框。
 
 ---
 
@@ -219,7 +232,7 @@ cd desktop
 - 网易云需要扫码登录；VIP 歌曲在没有有效 cookie 时只能试听 30 秒。
 - 浏览器自动播放策略要求第一次播放由用户手势触发；之后 TTS 和下一首才能自动接上。
 - 播放地址依赖网易云接口，个别版权歌曲会返回空；界面会 toast 提示，不会卡死。
-- 歌词为 LRC 纯文本，暂不支持逐字滚动。
+- 歌词按 LRC 时间戳逐行配对；网易云没有提供译文的行只显示原文。
 - 曲库 / 播放记录 / 对话都存在本地 `tim.db`，不随仓库提交。第一次启动会建空库；把原来的 `tim.db` 放到项目根目录即可恢复历史，或运行 `npm run sync:library` 从网易云账号同步曲库。
 - 这是一个单用户、本机运行的个人电台；没有多用户鉴权。
 

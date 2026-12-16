@@ -1,4 +1,6 @@
-// 电台引擎：服务端按时间自己播，前端只能「连上/断开」这条流，无法启停或切歌。
+// The station timeline is shared. Connecting/disconnecting an individual receiver is local.
+const audio = require('./broadcast-audio');
+const { planQueue, QueueError } = require('./queue');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -11,7 +13,8 @@ const tts = require('./tts');
 const { resolveNames, toSec } = require('./resolve');
 
 const CACHE_DIR = path.join(__dirname, '../cache/tts');
-const TICK_MS = 500;
+const TICK_MS = 50;
+const PRELOAD_SECONDS = 20;
 const AI_TIMEOUT_MS = 20000;     // AI 选歌最多等这么久，超时就用本地曲库 / 每日推荐兜底
 const AI_COOLDOWN_MS = 60000;    // AI 刚失败过，一分钟内不再拖慢开播
 
@@ -25,6 +28,10 @@ const E = {
   seg: null,          // 当前播出的片段 { kind:'say'|'song', item, dur, startedAt, url, text, file }
   queue: [],          // 待播歌曲
   listeners: 0,
+  preview: null,
+  cut: 0,
+  backoff: 0,
+  introVersion: 0,
   pendingSay: null,   // 下一段优先播出的 DJ 播报
   filling: false,
   advancing: false,
@@ -118,7 +125,6 @@ function broadcast(payload) {
 
 function broadcastState() {
   broadcast({ type: 'radio', data: now() });
-  broadcast({ type: 'queue', data: E.queue.map(publicItem) });
 }
 
 /* ---------------- 队列 ---------------- */
@@ -177,8 +183,11 @@ async function fallbackItems(count = 8) {
 
 // 供路由层调用：AI 不可用时也能往队列里补一批
 async function fallbackBatch(count = 10) {
-  const added = pushItems(await fallbackItems(count));
-  if (added) broadcastState();
+  const items = await fallbackItems(count);
+  const before = E.queue.length;
+  pushItems(items.slice(0,count));
+  const added = E.queue.slice(before);
+  if (added.length) broadcastState();
   return added;
 }
 
@@ -200,6 +209,7 @@ async function aiRecommend(recent) {
 async function fill(opts = {}) {
   if (E.filling) return 0;
   E.filling = true;
+  const intro = E.introVersion;
   try {
     const recent = state.getRecentPlays(20).map(p => ({ song_name: p.song_name, artist: p.artist }));
     let added = 0;
@@ -220,7 +230,7 @@ async function fill(opts = {}) {
       added += pushItems(await fallbackItems(Math.max(10, MIN_QUEUE() * 2)));
     }
     // 播报准备成下个片段的开场白（可在设置里关掉）
-    if (say && speakEnabled() && !E.pendingSay) {
+    if (say && added && intro === E.introVersion && speakEnabled() && !E.pendingSay) {
       prepareSay(say).catch(() => {});
     }
     if (added) broadcastState();
@@ -232,12 +242,14 @@ async function fill(opts = {}) {
 
 async function prepareSay(text) {
   if (!text || !speakEnabled()) return;
+  const version = E.introVersion;
   try {
     const url = await tts.synthesize(text);       // → /tts/xxx.mp3
     const file = path.join(CACHE_DIR, path.basename(url));
     const dur = mp3Duration(file);
-    if (dur > 1) {
-      E.pendingSay = { text, file, dur };
+    if (dur > 1 && version === E.introVersion && speakEnabled()) {
+      if (E.preview?.primed) return;
+      E.pendingSay = { kind:'say', text, file, dur };
       broadcast({ type: 'say-ready', data: { text, dur } });
     }
   } catch (err) {
@@ -247,75 +259,145 @@ async function prepareSay(text) {
 
 /* ---------------- 时间线 ---------------- */
 
-async function resolveUrl(item) {
-  try {
-    const url = await ncm.getSongUrl(item.id, quality());
-    return String(url).replace(/^http:\/\//, 'https://');
-  } catch (err) {
-    console.warn('[radio] 取播放地址失败，走代理流：', item.name, err.message);
-    return `/api/stream/${encodeURIComponent(item.id)}`;
-  }
+function discardIntro() {
+  E.introVersion++;
+  if (E.pendingSay?.primed) E.cut++;
+  E.pendingSay?.audio?.dispose();
+  E.pendingSay = null;
 }
 
-async function advance() {
-  if (E.advancing) return;
+function discardPreview() {
+  if (E.preview?.primed) E.cut++;
+  E.preview?.audio?.dispose();
+  E.preview = null;
+}
+
+// Keep the item in the queue until commit. A slow, obsolete URL must never win a reorder.
+function prepareNext() {
+  const item = E.queue[0];
+  if (E.preview?.item === item) return E.preview;
+  discardPreview();
+  if (!item) return null;
+  const slot = E.preview = { item, kind: 'song', quality: quality() };
+  slot.ready = (async () => {
+    const url = await ncm.getSongUrl(item.id, slot.quality);
+    if (slot !== E.preview) return;
+    slot.url = String(url).replace(/^http:/,'https:');
+    slot.dur = toSec(item.duration) || await probeDuration(slot.url) || 240;
+    if (slot === E.preview) {
+      slot.audio = audio.begin(slot.url);
+      // Do not announce a cold or manually selected source until it has produced real frames.
+      const end = Date.now()+10000;
+      while (slot === E.preview && !slot.audio.done && !slot.audio.bytes && Date.now()<end) await sleep(25);
+      if (!slot.audio.bytes) slot.error = new Error('音源没有返回数据');
+    }
+  })().catch(err => { slot.error = err; });
+  return slot;
+}
+
+function install(seg, cut) {
+  E.seg?.audio?.dispose();
+  E.seg = seg;
+  if (cut) E.cut++;
+  if (seg) {
+    seg.startedAt = Date.now();
+    if (seg.kind === 'song') {
+      E.history.unshift(seg.item);
+      E.history.length = Math.min(E.history.length,60);
+    }
+    announce();
+  } else broadcastState();
+}
+
+async function advance(cut = false) {
+  if (E.advancing) throw new QueueError('正在切换歌曲，请稍后再试',409);
   E.advancing = true;
   try {
-    const prev = E.seg;
-    if (prev?.kind === 'song' && prev.item) {
-      E.history.unshift(prev.item);
-      E.history.length = Math.min(E.history.length, 60);
-    }
-
-    // DJ 播报片段（每批歌的开场白）——关了语音播报就跳过
-    if (E.pendingSay && speakEnabled()) {
+    if (!cut && E.pendingSay && speakEnabled()) {
       const s = E.pendingSay;
       E.pendingSay = null;
-      E.seg = { kind: 'say', text: s.text, file: s.file, dur: s.dur, startedAt: Date.now() };
-      announce();
+      s.audio ??= audio.begin(s.file);
+      install(s,false);
       return;
     }
-    E.pendingSay = null;
-
-    if (autoFillEnabled() && E.queue.length < MIN_QUEUE()) fill().catch(() => {});   // 异步补货，不阻塞
-
-    // 找一首能拿到播放地址的
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (!E.queue.length) {
-        const extra = await fallbackItems(10);
-        if (extra.length) pushItems(extra);
-        if (!E.queue.length) {
-          // 实在没歌：等一会儿再试（sweep 会重新触发 advance）
-          E.seg = null;
-          broadcastState();
-          return;
-        }
+    for (let attempt=0; attempt<4; attempt++) {
+      if (!E.queue.length && !cut && autoFillEnabled()) pushItems(await fallbackItems(10));
+      if (!E.queue.length) break;
+      const slot = prepareNext();
+      await slot.ready;
+      if (slot !== E.preview || slot.item !== E.queue[0]) continue;
+      if (slot.error || slot.audio?.failed) {
+        console.warn('[radio] 无法载入音源',slot.item.id);
+        discardPreview();
+        if (cut) throw new QueueError('音源不可用，当前歌曲继续播放', 502);
+        E.queue.shift();
+        continue;
       }
-      const item = E.queue.shift();
-      const url = await resolveUrl(item);
-      let dur = toSec(item.duration);
-      if (!Number.isFinite(dur) || dur <= 0) dur = await probeDuration(url);
-      if (!Number.isFinite(dur) || dur <= 0) dur = 240;
-      E.seg = { kind: 'song', item, url, dur, startedAt: Date.now() };
-      announce();
+      E.preview = null;
+      E.queue.shift();
+      install(slot,cut);
+      if (autoFillEnabled() && E.queue.length < MIN_QUEUE()) fill().catch(console.warn);
       return;
     }
-    E.seg = null;
-    broadcastState();
-  } finally {
-    E.advancing = false;
-  }
+    if (cut) throw new QueueError('没有待播歌曲');
+    E.backoff = Date.now()+10000;
+    install(null,false);
+  } finally { E.advancing = false; }
 }
 
 function sweep() {
   if (!E.live || E.advancing) return;
   const seg = E.seg;
-  if (!seg) {
+  if (seg?.audio?.failed) {
     advance().catch(err => console.warn('[radio] advance', err.message));
     return;
   }
-  const elapsed = (Date.now() - seg.startedAt) / 1000;
-  if (elapsed >= seg.dur) advance().catch(err => console.warn('[radio] advance', err.message));
+  if (!seg && (Date.now()<E.backoff || (!E.queue.length && (E.filling || !autoFillEnabled())))) return;
+  if (seg?.audio?.done && !seg.audio.failed && seg.audio.bytes) {
+    // Metadata can be rounded, or the source may be a shortened preview.
+    seg.dur = (seg.audio.start || 0) + seg.audio.bytes/audio.RATE;
+  }
+  const remaining = seg ? seg.dur - (Date.now()-seg.startedAt)/1000 : 0;
+  if (remaining <= 0) advance().catch(err => console.warn('[radio] advance',err.message));
+  else if (remaining <= PRELOAD_SECONDS) {
+    if (E.pendingSay) E.pendingSay.audio ??= audio.begin(E.pendingSay.file);
+    if (E.queue.length) prepareNext();
+  }
+}
+
+async function control(actions, requests = [], placement = 'next', expectedStart) {
+  if (E.advancing || (expectedStart != null && expectedStart !== E.seg?.startedAt)) {
+    throw new QueueError('电台已换歌，请确认当前队列后重试',409);
+  }
+  const old = E.queue;
+  const plan = planQueue(E.seg?.item,old,actions,requests.map(publicItem),placement);
+  const changedHead = plan.queue[0]?.id !== old[0]?.id;
+  if (changedHead || plan.immediate || (plan.items.length && placement !== 'append') || actions.some(a => a.type === 'next')) {
+    discardIntro();
+    if (changedHead) discardPreview();
+  }
+  E.queue = plan.queue;
+  E.backoff = 0;
+  if (plan.immediate) {
+    const size = plan.queue.length;
+    try { await advance(true); }
+    catch (err) {
+      E.queue = old.concat(E.queue.slice(size));
+      discardPreview();
+      broadcastState();
+      throw err;
+    }
+  } else {
+    if (!E.seg && E.queue.length) await advance();
+    else {
+      sweep();
+      if (autoFillEnabled() && E.queue.length < MIN_QUEUE() && actions.some(a => a.type === 'remove')) {
+        fill().catch(console.warn);
+      }
+      broadcastState();
+    }
+  }
+  return { queued: plan.items.length, radio: now() };
 }
 
 function announce() {
@@ -344,7 +426,10 @@ function now() {
     listeners: E.listeners,
     uptime: Math.floor((Date.now() - E.startedAt) / 1000),
     say: E.lastSay,
-    queue: E.queue.slice(0, 20).map(publicItem),
+    queue: E.queue.map(publicItem),
+    station: E.startedAt,
+    cut: E.cut,
+    preloaded: E.preview?.audio?.bytes && !E.preview.audio.failed ? E.preview.item.id : null,
     seq: ++E.seq,
     serverTime: Date.now(),
   };
@@ -373,9 +458,11 @@ function join(req, res) {
   });
   res.flushHeaders?.();
   E.listeners++;
-  const client = { closed: false, servedSeg: null };
+  const preview = { slot:null, sent:0, next: () => E.pendingSay || E.preview };
+  const client = { preview, closed: false, servedSeg: null, controller: new AbortController() };
   res.on('close', () => {
     client.closed = true;
+    client.controller.abort();
     E.listeners = Math.max(0, E.listeners - 1);
   });
   pump(client, res).catch(err => {
@@ -384,84 +471,18 @@ function join(req, res) {
   });
 }
 
-// 用 ffmpeg 从任意进度切出剩余音频，并统一转成 MP3（FLAC 也能播、任何客户端都能解）
-// 这样中途接入的客户端拿到的是一段合法的 MP3 流，而不是残缺字节。
-function spawnFrom(seg, offsetSec) {
-  if (seg.kind === 'say') {
-    const args = ['-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(0, offsetSec)), '-i', seg.file];
-    if (seg.format === 'mp3') args.push('-f', 'mp3');
-    args.push('-vn', '-acodec', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1');
-    return spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] });
-  }
-  const args = ['-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(0, offsetSec)), '-i', seg.url,
-    '-vn', '-acodec', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'];
-  return spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] });
-}
-
-// 把一段音频按「实时速度」推给客户端：既能中途接入（从当前进度开始），
-// 又不会一次性把整首歌灌完（那样客户端缓冲会爆，也失去直播感）。
-async function pumpSegment(client, res, seg, offsetSec) {
-  const proc = spawnFrom(seg, offsetSec);
-  const out = proc.stdout;
-
-  const startedAt = Date.now();
-  let sent = 0;
-  let killed = false;
-  const kill = () => { if (killed) return; killed = true; try { proc.kill('SIGKILL'); } catch {} };
-
-  // 段切换 / 客户端断开时立刻收手
-  const onClose = () => kill();
-  res.on('close', onClose);
-  proc.on('error', () => kill());
-
-  try {
-    for await (const chunk of out) {
-      if (client.closed || res.writableEnded) { kill(); break; }
-      if (E.seg !== seg) { kill(); break; }
-      if (!res.write(chunk)) await new Promise(r => res.once('drain', r));
-      sent += chunk.length;
-
-      // 实时节流：192kbps ≈ 24000 B/s。ffmpeg 一次会吐出大块数据，
-      // 所以要一直等到"发包进度 ≈ 已播时间"，否则等于把整首歌瞬间灌给客户端。
-      const bytesPerSec = 24000;
-      for (;;) {
-        if (client.closed || res.writableEnded || E.seg !== seg) break;
-        const targetSec = sent / bytesPerSec;
-        const played = (Date.now() - startedAt) / 1000;
-        const ahead = targetSec - played;
-        if (ahead <= 1.2) break;
-        await sleep(Math.min(600, Math.max(40, (ahead - 1.2) * 500)));
-      }
-      if (Date.now() - seg.startedAt > seg.dur * 1000 + 1500) { kill(); break; }
-    }
-  } catch (err) {
-    if (!killed) console.warn('[radio] 流中断：', seg.item?.name || 'say', err.message);
-  } finally {
-    kill();
-    res.removeListener('close', onClose);
-    try { out.destroy(); } catch {}
-  }
-}
-
 async function pump(client, res) {
   while (!client.closed && !res.writableEnded) {
     const seg = E.seg;
-    if (!seg) { await sleep(300); continue; }
-
-    if (client.servedSeg === seg) { await sleep(250); continue; }   // 这一段推过了
-
-    const offset = Math.max(0, (Date.now() - seg.startedAt) / 1000);
-    if (offset >= seg.dur) { await sleep(150); continue; }
-
+    if (!seg || seg === client.servedSeg) { await sleep(30); continue; }
     client.servedSeg = seg;
     try {
-      await pumpSegment(client, res, seg, offset);
+      await audio.deliver(seg, res, () => E.seg === seg, client.controller.signal, client.preview);
     } catch (err) {
-      console.warn('[radio] 取流失败：', seg.item?.name || 'say', err.message);
-      await sleep(400);
+      if (client.closed) return;
+      if (seg === E.seg && !E.advancing) await advance();
     }
   }
-  try { res.end(); } catch {}
 }
 
 function enqueue(items) {
@@ -475,10 +496,12 @@ function start() {
   E.live = true;
   E.startedAt = Date.now();
   E.timer = setInterval(sweep, TICK_MS);
-  // 立刻开播：先用兜底歌单（本地曲库 / 每日推荐）瞬间开播，不等 AI；
+  E.backoff = Date.now()+30000;
+  // 先使用本地曲库或每日推荐开播，不等 AI；
   // 然后后台再问一次 AI，让 DJ 的选歌和播报词进入下一段。
   (async () => {
     const quick = pushItems(await fallbackItems(10));
+    E.backoff = 0;
     if (quick) advance().catch(err => console.warn('[radio] 开播失败', err.message));
     // 后台请求 AI（可能要点时间）：成功后写 E.lastSay / E.pendingSay 并补货
     fill({ forceAI: true }).catch(err => console.warn('[radio] 后台问 AI 失败', err.message));
@@ -488,14 +511,18 @@ function start() {
 
 function stop() {
   E.live = false;
+  discardIntro();
+  discardPreview();
+  E.seg?.audio?.dispose();
   if (E.timer) clearInterval(E.timer);
   E.timer = null;
 }
 
 // 设置热加载后调用：比如刚打开了语音播报，下一段就可以用上
 function reload() {
-  if (!speakEnabled()) E.pendingSay = null;
+  if (!speakEnabled()) discardIntro();
+  if (!E.advancing && E.preview && E.preview.quality !== quality()) discardPreview();
   if (autoFillEnabled() && E.live && E.queue.length < MIN_QUEUE()) fill().catch(() => {});
 }
 
-module.exports = { start, stop, join, now, enqueue, fill, fallbackBatch, advance, reload, isLive: () => E.live };
+module.exports = { start, stop, join, now, control, enqueue, fill, fallbackBatch, advance, reload, isLive: () => E.live };

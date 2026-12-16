@@ -9,6 +9,9 @@ const settings = require('./settings');
 const scheduler = require('./scheduler');
 const covers = require('./covers');
 const radio = require('./radio');
+const { pairLyrics } = require('./lyrics');
+const { QueueError } = require('./queue');
+const { resolveNames } = require('./resolve');
 
 // 测试端点：直接调用 OpenAI 兼容接口，不经过任何中间层
 const testOpenAI = async (req, res) => {
@@ -47,7 +50,7 @@ const MASK = (v) => {
 function effectiveSettings() {
   const saved = settings.all();
   return {
-    saved,
+    saved: { ...saved, chatApiKey: MASK(saved.chatApiKey), ttsApiKey: MASK(saved.ttsApiKey) },
     // 当前真正生效的值（设置页 > .env > 默认）
     effective: {
       quality: settings.get('quality', '', 'lossless'),
@@ -101,7 +104,7 @@ router.post('/settings/reset', (req, res) => {
 });
 
 // ── 电台直播流 ──
-// 服务端按时间自己播；客户端只能连/断这条流，不能控制播放/切歌/暂停。
+// 播放进度由服务端统一推进；接收器独立连接。
 router.get('/radio/now', (req, res) => {
   try { res.json(radio.now()); }
   catch (err) { res.status(500).json({ error: err.message }); }
@@ -150,40 +153,65 @@ router.get('/covers', async (req, res) => {
   }
 });
 
-// POST /api/chat — 与 DJ 对话
-router.post('/chat', async (req, res) => {
-  const { message } = req.body;
-  if (!message) return res.status(400).json({ error: 'message 必填' });
+// Full calendar day, chronological, independent of the bounded recent-history list.
+router.get('/timeline', (req,res) => {
+  const day = String(req.query.day || '');
+  const plays = state.playsOn(day);
+  if (!plays) return res.status(400).json({ error: '日期无效' });
+  res.json({ day, plays });
+});
 
+router.post('/radio/control', async (req,res) => {
   try {
-    const response = await claude.think(message);
-    const items = await resolveNames(response.play || []);
-    response.items = items;
-    state.addMessage('user', message);
-    state.addMessage('assistant', response.say || '');
-    // 真正排进电台队列，并通过 WS 通知所有前端
-    const added = radio.enqueue(items);
-    response.queued = added;
-    response.radio = radio.now();
-    global.broadcast({ type: 'queue', data: response.radio.queue });
-    // 文本先返回；语音由前端按需调用 /api/tts，避免把对话卡在 TTS 上。
-    res.json(response);
-  } catch (err) {
-    // AI 网关不可达 / 超时：不把 500 甩给前端，改从本地曲库按关键词找歌排进队列
-    console.warn('[/api/chat] AI 不可用，尝试本地曲库兜底：', err.message);
-    let items = [];
-    try { items = localSearchSongs(message, 6); } catch {}
-    if (items.length) {
-      const added = radio.enqueue(items);
-      const say = added
-        ? 'DJ 网关暂时连不上，先从本地曲库给你排了 ' + added + ' 首。'
-        : 'DJ 网关暂时连不上；你要的这几首已经在队列里了，稍后就会播到。';
-      state.addMessage('user', message);
-      state.addMessage('assistant', say);
-      global.broadcast({ type: 'queue', data: radio.now().queue });
-      return res.json({ say, play: [], reason: '', items, queued: added, radio: radio.now(), fallback: 'library' });
+    const { type, id, otherId, position, startedAt } = req.body;
+    if (type === 'request') {
+      const item = state.libraryItem(id) || state.getRecentPlays(300)
+        .find(row => row.song_id === String(id));
+      if (!item) throw new QueueError('无法找到这首歌');
+      const song = item.song_id ? {id:item.song_id, name:item.song_name, artist:item.artist} : item;
+      return res.json(await radio.control([], [song], 'next', startedAt));
     }
-    res.status(503).json({ error: 'AI DJ 暂时连不上，本地曲库也没找到匹配的歌：' + err.message });
+    res.json(await radio.control([{ type, id, otherId, position }], [], 'next', startedAt));
+  } catch (err) { res.status(err instanceof QueueError ? err.status : 500).json({error:err.message}); }
+});
+
+// The model sees a snapshot. IDs are always checked against that snapshot AND the live queue.
+router.post('/chat', async (req, res) => {
+  const message = String(req.body?.message || '').trim();
+  if (!message) return res.status(400).json({ error: 'message 必填' });
+  const snapshot = radio.now();
+  try {
+    let response, items;
+    try {
+      response = await claude.think(message, snapshot);
+    } catch (err) {
+      items = localSearchSongs(message, 6);
+      if (!items.length) return res.status(503).json({error:'暂时连不上 DJ，本地曲库也没有匹配结果。'});
+      response = { say:'DJ 暂时离线，已从本地曲库选歌。', play:[], fallback:'library' };
+    }
+    const actions = response.actions || [];
+    if (!Array.isArray(actions)) throw new QueueError('DJ 的排歌指令不完整');
+    const ids = new Set(snapshot.queue.map(song=>song.id));
+    for (const a of actions) {
+      if (!a || [a.id,a.otherId].some(id=>id && !ids.has(String(id)))) throw new QueueError('请确认要调整的是待播歌曲');
+    }
+    items ??= await resolveNames(response.play || []);
+    const placement = items.length ? response.placement || 'next' : 'next';
+    let change = { radio: radio.now(), queued: 0 };
+    if (actions.length && snapshot.queue.map(t=>t.id).join(',') !== change.radio.queue.map(t=>t.id).join(',')) {
+      throw new QueueError('队列已变动，请确认后重试',409);
+    }
+    if (actions.length || items.length) {
+      change = await radio.control(actions, items, placement, snapshot.startedAt);
+    }
+    if (response.play?.length && !change.queued && !actions.length) response.say = items.length
+      ? '歌曲正在播出或已经排好，不重复添加。' : '没有找到可用音源，队列未变。';
+    if (!response.say && actions.length) response.say = '已调整播出顺序。';
+    state.addMessage('user',message);
+    state.addMessage('assistant', response.say || '');
+    res.json({ ...response, items, ...change });
+  } catch (err) {
+    res.status(err instanceof QueueError ? err.status : 500).json({error:err.message});
   }
 });
 
@@ -230,94 +258,6 @@ function localSearchSongs(text, limit = 5) {
 }
 
 // POST /api/resolve — 把 "歌名 - 艺术家" 批量解析成可播放歌曲
-// 先按歌名检索（本地曲库优先），再按艺术家/歌名相似度打分，避免整串搜索命中无关歌曲。
-async function resolveNames(input) {
-  const names = Array.isArray(input) ? input.slice(0, 20) : [];
-  if (!names.length) return [];
-  const norm = (s) => String(s || '').toLowerCase().replace(/[\s·・.。'’"“”]/g, '');
-  const toSec = (d) => {
-    if (!d) return 0;
-    const n = Number(d);
-    if (Number.isFinite(n) && n > 0) return n > 10000 ? Math.round(n / 1000) : n;
-    const m = String(d).match(/^(\d+):(\d{1,2})$/);
-    return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
-  };
-  const scoreOf = (name, artist, title, artistHint) => {
-    let score = 0;
-    const n = norm(name), t = norm(title), a = norm(artist), h = norm(artistHint);
-    if (n === t) score += 10;
-    else if (t && t.length > 2 && (n.includes(t) || t.includes(n))) score += 5;
-    if (h) {
-      if (a === h) score += 4;
-      else if (a && (a.includes(h) || h.includes(a))) score += 2;
-    }
-    return score;
-  };
-  const out = [];
-  const seen = new Set();
-  for (const raw of names) {
-    const full = String(raw || '').trim();
-    if (!full) continue;
-    const parts = full.split(/\s+[-–—]\s+/);
-    const title = parts[0].trim();
-    const artistHint = parts.slice(1).join(' ').trim();
-
-    // 1) 本地曲库优先：秒回、不会受 NCM 搜索风控影响
-    let localBest = null;
-    try {
-      const pool = new Map();
-      if (title) {
-        for (const r of state.searchLibrary(title, 40, 0).songs) pool.set(String(r.song_id), r);
-      }
-      if (artistHint) {
-        for (const r of state.searchLibrary(artistHint, 25, 0).songs) {
-          if (norm(r.song_name).includes(norm(title)) || norm(title).includes(norm(r.song_name))) {
-            pool.set(String(r.song_id), r);
-          }
-        }
-      }
-      const ranked = [...pool.values()]
-        .map(r => ({ r, score: scoreOf(r.song_name, r.artist, title, artistHint) }))
-        .sort((x, y) => y.score - x.score);
-      if (ranked[0] && ranked[0].score >= 5) localBest = ranked[0];
-    } catch (err) {
-      console.warn('[/api/resolve] local', title, err.message);
-    }
-    if (localBest) {
-      const r = localBest.r;
-      const id = String(r.song_id);
-      if (!seen.has(id)) {
-        seen.add(id);
-        out.push({ id, name: r.song_name, artist: r.artist, album: r.album, duration: toSec(r.duration), source: 'library' });
-      }
-      continue;
-    }
-
-    // 2) 回退到 NCM 搜索（当前 NetEase 搜索接口可能 500，失败则跳过）
-    let hits = [];
-    try {
-      const queries = [artistHint ? `${title} ${artistHint}` : title];
-      const sets = [];
-      for (const q of queries) sets.push(await ncm.search(q, 8).catch(() => []));
-      if (!sets.flat().length && artistHint) sets.push(await ncm.search(title, 8).catch(() => []));
-      const byId = new Map();
-      for (const row of sets.flat()) if (!byId.has(String(row.id))) byId.set(String(row.id), row);
-      hits = [...byId.values()];
-    } catch (err) { console.warn('[/api/resolve] ncm', title, err.message); }
-    const scored = hits
-      .filter(h => !seen.has(String(h.id)))
-      .map(h => ({ h, score: scoreOf(h.name, h.artist, title, artistHint) }))
-      .filter(x => x.score >= 5)
-      .sort((a, b) => b.score - a.score);
-    const best = scored[0]?.h;
-    if (best) {
-      seen.add(String(best.id));
-      out.push({ ...best, duration: toSec(best.duration) });
-    }
-  }
-  return out;
-}
-
 router.post('/resolve', async (req, res) => {
   try { res.json(await resolveNames(req.body?.names)); }
   catch (err) { console.error('[/api/resolve]', err.message); res.json([]); }
@@ -357,8 +297,8 @@ router.get('/song-url/:id', async (req, res) => {
 // GET /api/lyrics/:id — 歌词
 router.get('/lyrics/:id', async (req, res) => {
   try {
-    const lyric = await ncm.getLyric(req.params.id);
-    res.json({ lyric });
+    const { lyric, translation } = await ncm.getLyric(req.params.id);
+    res.json({ lyric, translation, lines: pairLyrics(lyric,translation) });
   } catch (err) {
     res.status(404).json({ error: err.message });
   }
@@ -414,13 +354,13 @@ router.post('/recommend', async (req, res) => {
 
     // 不再等待 TTS：文本和歌单立即返回，语音由前端按需请求。
     let items = await resolveNames(response.play || []);
+    let added;
     if (!items.length) {
       // AI 失败或没解析出歌：从本地曲库 / 网易云每日推荐补一批
-      const added = await radio.fallbackBatch(10);
+      items = await radio.fallbackBatch(10);
+      added = items.length;
       if (!added) return res.status(503).json({ error: aiError || '暂时没有可播放的歌曲（本地曲库为空且网易云不可达）' });
-      items = radio.now().queue.slice(0, 10);
-    }
-    const added = radio.enqueue(items);
+    } else added = radio.enqueue(items);
     const payload = { ...response, items, queued: added, radio: radio.now() };
     global.broadcast({ type: 'recommend', ...payload });
     res.json(payload);
