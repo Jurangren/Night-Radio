@@ -1,7 +1,4 @@
-const settings = require('./settings');
-const prompts = require('./prompts');
-const enabled = () => settings.get('japaneseVoice','',false) === true;
-const format = () => `${prompts.get('bilingual')}\n只在回复正文中交替输出 {第一句中文}<对应的日文>{第二句中文}<对应的日文>，保留句末标点，最多 8 对，无其他文字。如果用 JSON 或工具，只有 say 字符串用此格式，play 和 actions 不翻译。`;
+const {voiceEnabled:enabled} = require('./prompts');
 
 // Join the visible Chinese halves without gluing two unpunctuated sentences together.
 function joinDisplay(parts) {
@@ -71,4 +68,4 @@ async function synthesize(lines, synth, signal) {
   await Promise.all(Array.from({length:Math.min(4,lines.length)},worker));
   return urls;
 }
-module.exports = {enabled,format,parse,split,synthesize};
+module.exports = {enabled,parse,split,synthesize};

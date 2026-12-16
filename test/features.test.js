@@ -34,3 +34,54 @@ test('day axis offers a hover time cursor, zoom spans and explicit estimated end
  assert.ok(axis.includes('Math.sign(delta)*span/10'));
  assert.ok(h.includes('id="rail"')&&h.includes('data-hours="6"')&&h.includes('id="hoverTime"'));
 });
+
+test('spoken prompt previews match intro, interactive and scheduled requests; turning off removes the rules',async()=>{
+  const overrides = {chat:'自定义聊天',intro:'自定义点评',bilingual:'日语用短句。'};
+  let active = true;
+  const requests = [];
+  function load(file,stubs) {
+    const module={exports:{}};
+    vm.runInNewContext(read('src/'+file+'.js'),{module,__dirname:path.join(base,'src'),process,console,structuredClone,
+      require:id=>stubs[id] || require(id)});
+    return module.exports;
+  }
+  const prompts=load('prompts',{'./settings':{get:k=>k==='japaneseVoice'?active:overrides}});
+  const narration=load('narration',{'./prompts':prompts});
+  const dj=load('claude',{
+    './prompts':prompts,'./narration':narration,'./state':{getMessages:()=>[],getLibraryStats:()=>({total:0})},
+    './weather':{getCurrent:async()=>null},'./account':{buildProfile:async()=>null},'./song-context':{describe:async()=>({})},
+    './openai':{apiKey:()=>'fake',baseUrl:()=>'http://test',chatModel:()=>'test',supportsTemperature:()=>true},
+    'https-proxy-agent':{HttpsProxyAgent:function(){}},axios:{post:async(_,payload)=>{
+      requests.push(payload);
+      const say=active?'{晚安。}<おやすみ。>':'晚安。';
+      const content=payload.tools?JSON.stringify({say,play:[]}):say;
+      return {data:{choices:[{message:{content}}]}};
+    }},
+  });
+  for (active of [true,false]) {
+    const rows=prompts.list();
+    const rules=rows.find(r=>r.id==='intro').voiceRules;
+    assert.equal(!!rules,active);
+    if(active) assert.ok(rules.includes(overrides.bilingual) && rules.includes('{第一句中文}<对应日文>'));
+    for(const row of rows){
+      if(['chat','persona','queue','morning','hourly'].includes(row.id))assert.equal(row.voiceRules,rules);
+      if(['mood','routines','taste','recommend','comments'].includes(row.id))assert.equal(row.voiceRules,'');
+    }
+    assert.equal(prompts.get('intro'),overrides.intro);
+    requests.length=0;
+    const intro=await dj.introduce({id:'1'});
+    const chat=await dj.think('你好',{queue:[]});
+    const regular=await dj.think('请播报');
+    assert.equal(requests.length,3);
+    for (const result of [intro,chat,regular]) {
+      assert.equal(result.say ?? result.text,'晚安。');
+      assert.equal(result.japanese.length,active?1:0);
+    }
+    for(const req of requests){
+      const system=req.messages[0].content;
+      if (active) assert.equal(system.split(rules).length,2);
+      else assert.doesNotMatch(JSON.stringify(req),/日语用短句|<日文>|<对应日文>/);
+      if(req.tools)assert.equal(req.tools[0].function.parameters.properties.say.description.includes('{中文}<日文>'),active);
+    }
+  }
+});

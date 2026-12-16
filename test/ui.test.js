@@ -17,3 +17,26 @@ test('top navigation dock is hover-only and the main content has no header heigh
  assert.match(css,/\.views #paneLyrics :is\(h2,#lyricType\)\s*\{\s*display:none/);
  assert.match(css,/\.views\.no-lyrics:not\(\.expanded\)\s*\{[^}]*minmax\(0,0fr\) minmax\(0,2fr\)/);
 });
+
+test('all three panels can expand and restore without a visible heading',()=>{
+ const vm = require('node:vm');
+ const source = fs.readFileSync(path.join(base,'pwa/app.js'),'utf8');
+ const panels = ['paneQueue','paneLyrics','paneDj'].map(id=>{
+   const label = html.split(`id="${id}"`)[1].match(/class="enlarge"[^>]*aria-label="([^"]+)"/)[1];
+   const btn = {dataset:{},label,getAttribute(k){return this[k];},setAttribute(k,v){this[k]=v;},'aria-label':label};
+   return {id,btn};
+ });
+ const stage={dataset:{}}, cover={setAttribute(){}}, views={classList:{toggle(k,v){views[k]=v;}}};
+ const context={S:{focus:'',lyric:[{}]},$$:()=>panels,icon:x=>x,enter(){},syncLyrics(){},matchMedia:()=>({matches:false}),
+   $:(k,p)=>({'.enlarge':p?.btn,'.views':views,'#stage':stage,'#coverBtn':cover})[k]};
+ vm.runInNewContext(source.slice(source.indexOf('function focusPanel('),source.indexOf('function updateNav(')),context);
+ for (const panel of panels) {
+   context.focusPanel(panel.id);
+   assert.equal(views.expanded,true);
+   assert.deepEqual(panels.filter(p=>!p.hidden),[panel]);
+   assert.equal(panel.btn['aria-expanded'],'true');
+   context.focusPanel(panel.id);
+   assert.equal(views.expanded,false);
+   assert.ok(panels.every(p=>!p.hidden && p.btn['aria-label']===p.btn.label));
+ }
+});

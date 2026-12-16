@@ -26,8 +26,22 @@ function get(id) {
   if (!Object.hasOwn(prompts,id)) throw new Error('未知提示词');
   return settings.get('promptOverrides','',{})[id] ?? prompts[id][1];
 }
+// The editor and model use the same suffix. Never persist it in a custom prompt.
+const spokenTypes = new Set(['intro','persona','chat','queue','morning','hourly']);
+const voiceEnabled = () => settings.get('japaneseVoice','',false) === true;
+const protocol = `格式：{第一句中文}<对应日文>{第二句中文}<对应日文>。逐句配对，保留标点，最多 8 对，不加标题、标签或解释。
+示例：{天快黑了。}<もうすぐ日が暮れます。>{慢慢听吧。}<ゆっくり聴いてね。>
+中文用于显示，日文用于朗读。使用 JSON 或工具时只处理 say，不翻译歌单、ID 或操作指令。`;
+function voiceRules(id, active = voiceEnabled()) {
+  if (!active) return '';
+  if (id === 'bilingual') return protocol;
+  return spokenTypes.has(id) ? `${get('bilingual')}\n${protocol}` : '';
+}
 function list() {
-  return Object.entries(prompts).map(([id,[name,defaultText]])=>({id,name,defaultText,text:get(id)}));
+  const active = voiceEnabled();
+  return Object.entries(prompts).map(([id,[name,defaultText]])=>({
+    id,name,defaultText,text:get(id),voiceRules:voiceRules(id,active),
+  }));
 }
 function save(id,text) {
   if (!Object.hasOwn(prompts,id) || typeof text !== 'string' || text.length > 12000) throw new Error('提示词类型或长度无效');
@@ -35,4 +49,4 @@ function save(id,text) {
   if (!clean && prompts[id][1]) throw new Error('提示词不能为空');
   settings.setPrompt(id,clean === prompts[id][1] ? null : clean);
 }
-module.exports = {get,list,save};
+module.exports = {get,list,save,voiceEnabled,voiceRules};

@@ -720,7 +720,11 @@ input[role=switch]:checked::before { transform: translateX(16px); background: #2
 #promptTypes button:hover { background:var(--hover); }
 #promptTypes button[aria-pressed=true] { color:var(--accent); background:#b8adff20; }
 #promptTypes .modified::after { content:''; display:inline-block; width:5px; height:5px; margin:0 0 3px 7px; background:var(--accent); border-radius:50%; }
-.prompt-editor { display:flex; flex-direction:column; min-height:0; padding:24px; }
+.prompt-editor { display:flex; flex-direction:column; min-height:0; min-width:0; padding:24px; overflow:auto; }
+#promptVoiceRules { margin-top:12px; padding:12px 15px; border-radius:12px; background:#b8adff10; color:var(--accent); font-size:13px; }
+#promptVoiceRules > div:first-child { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; justify-content:space-between; }
+#promptVoiceEdit { color:inherit; font-size:13px; text-decoration:underline; text-underline-offset:3px; }
+#promptVoiceText { margin-top:6px; color:#cdd5ed; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; max-height:12em; overflow:auto; }
 #promptName { font-size:18px; font-weight:600; }
 .prompt-editor p, #promptStatus { color:var(--muted); font-size:13px; padding:8px 0 14px; }
 #promptText { flex:1; min-height:100px; width:100%; color:var(--ink); background:#080f2366; border:1px solid #c6d2ff26; border-radius:14px; padding:16px 18px; font-family:inherit; font-size:15px; line-height:1.9; resize:none; }

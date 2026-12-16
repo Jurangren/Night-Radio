@@ -10,7 +10,7 @@
 <link rel="icon" href="/assets/night.svg">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=19">
+<link rel="stylesheet" href="/style.css?v=20">
 </head>
 <body>
 
@@ -100,7 +100,7 @@
     <section class="queue" id="paneQueue">
       <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-list-music"/></svg>播放列表</h2>
         <button id="skip" title="立即切到下一首，所有听众同步切换" aria-label="立即切歌"><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg>切歌</button>
-        <button class="enlarge" aria-label="展开播放列表"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
+        <button class="enlarge" aria-expanded="false" aria-label="展开播放列表"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
       </header>
       <div class="toolbar">
         <div class="q-tabs" role="group" aria-label="切换列表">
@@ -120,13 +120,13 @@
       </div>
     </section>
     <section id="paneLyrics">
-      <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>同步歌词</h2><span id="lyricType"></span><button class="enlarge" aria-label="展开歌词"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button></header>
+      <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>同步歌词</h2><span id="lyricType"></span><button class="enlarge" aria-expanded="false" aria-label="展开歌词"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button></header>
       <div id="lyricsLines"></div>
     </section>
     <section class="dj" id="paneDj">
       <header class="panel-head">
         <button id="autoVoice" class="icon-btn" aria-pressed="true" aria-label="自动朗读已开启，点击关闭" title="自动朗读已开启，点击关闭"><svg class="ic" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
-        <button class="enlarge" aria-label="展开 DJ 对话"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
+        <button class="enlarge" aria-expanded="false" aria-label="展开 DJ 对话"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
       </header>
       <div id="djLog" role="log" aria-label="与 DJ 的对话"></div>
       <div class="composer">
@@ -331,6 +331,10 @@
         <label for="promptText" id="promptName"></label>
         <p>只修改当前类型。歌曲资料与实时信息由电台自动补充。</p>
         <textarea id="promptText" maxlength="12000" spellcheck="false"></textarea>
+        <aside id="promptVoiceRules" hidden>
+          <div><strong>中日文输出规范 · 自动附加</strong><button type="button" id="promptVoiceEdit">编辑共用规则</button></div>
+          <div id="promptVoiceText"></div>
+        </aside>
         <div id="promptStatus" role="status"></div>
         <footer><button type="button" id="defaultPrompt" class="ghost-btn">恢复默认</button><button type="submit" class="ghost-btn" id="savePrompt">保存提示词</button></footer>
       </div>
@@ -338,9 +342,9 @@
   </form>
 </dialog>
 <div class="toast" id="toast" role="status"></div>
-<script src="/landscape.js?v=19"></script>
-<script src="/receiver.js?v=19"></script>
-<script src="/timeline.js?v=19"></script>
-<script src="/app.js?v=19"></script>
+<script src="/landscape.js?v=20"></script>
+<script src="/receiver.js?v=20"></script>
+<script src="/timeline.js?v=20"></script>
+<script src="/app.js?v=20"></script>
 </body>
 </html>

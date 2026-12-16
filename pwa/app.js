@@ -501,7 +501,9 @@ function focusPanel(id) {
     el.hidden = !!S.focus && !full;
     const btn = $('.enlarge',el);
     btn.innerHTML = icon(full ? 'shrink' : 'expand');
-    btn.title = full ? '返回总览' : '展开' + $('h2',el).textContent;
+    btn.dataset.expandLabel ??= btn.getAttribute('aria-label');
+    btn.title = full ? '返回总览' : btn.dataset.expandLabel;
+    btn.setAttribute('aria-expanded',String(full));
     btn.setAttribute('aria-label',btn.title);
     if (full) enter(el);
   }
@@ -641,10 +643,25 @@ function bindPrompts() {
   const types = $('#promptTypes'), submit = $('#savePrompt');
   let entries = [], current, busy = false;
   const discard = () => !current || current.text === text.value || confirm('放弃这次未保存的修改？');
+  function previewRules(row) {
+    if (row.voiceRules !== undefined) return row.voiceRules;
+    // A running v19 station already appends this format, but only returns the editable prose.
+    if (!S.settings?.effective?.japaneseVoice) return '';
+    const format = '只在回复正文中交替输出 {第一句中文}<对应的日文>{第二句中文}<对应的日文>，保留句末标点，最多 8 对，无其他文字。如果用 JSON 或工具，只有 say 字符串用此格式，play 和 actions 不翻译。';
+    if (row.id === 'bilingual') return format;
+    if (!['intro','persona','chat','queue','morning','hourly'].includes(row.id)) return '';
+    return `${entries.find(r=>r.id==='bilingual').text}\n${format}`;
+  }
   function choose(id) {
     current = entries.find(row=>row.id===id);
     $('#promptName').textContent = current.name;
     text.value = current.text;
+    const rules = $('#promptVoiceRules');
+    const preview = previewRules(current);
+    rules.hidden = !preview;
+    $('#promptVoiceText').textContent = preview;
+    $('#promptVoiceText').scrollTop = 0;
+    $('#promptVoiceEdit').hidden = current.id === 'bilingual';
     status.textContent = current.text === current.defaultText ? '使用默认提示词' : '使用自定义提示词';
     for (const btn of types.children) {
       const row = entries.find(r=>r.id===btn.dataset.type);
@@ -656,12 +673,21 @@ function bindPrompts() {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
+      await settingsQueue;
       entries = await api('/api/prompts');
+      if (entries[0].voiceRules === undefined) S.settings = await api('/api/settings');
       types.innerHTML = entries.map(row=>`<button type="button" data-type="${esc(row.id)}">${esc(row.name)}</button>`).join('');
       choose(entries[0].id);
       dialog.showModal();
     } catch (error) { toast('无法打开提示词：'+error.message); }
     finally { btn.disabled = false; }
+  };
+  $('#promptVoiceEdit').onclick = ()=>{
+    if (!busy && discard()) {
+      choose('bilingual');
+      $('[data-type="bilingual"]',types).scrollIntoView({block:'nearest',inline:'nearest'});
+      text.focus();
+    }
   };
   types.onclick = e=>{
     const id = e.target.closest('[data-type]')?.dataset.type;
