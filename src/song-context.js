@@ -37,10 +37,12 @@ function facts(id) {
     const song = detail?.body?.songs?.[0];
     const data = {};
     if (song?.alia?.length) data.别名 = song.alia.slice(0,3);
+    if (song?.tns?.length) data.译名 = song.tns.slice(0,3);
+    if (song?.al?.name) data.专辑名 = song.al.name;
     const basics = wiki?.body?.data?.blocks?.find(b=>b.code==='SONG_PLAY_ABOUT_SONG_BASIC');
     for (const field of basics?.creatives || []) {
       const label = field.uiElement?.mainTitle?.title;
-      if (!['曲风','推荐标签','语种','BPM','作词','作曲','编曲'].includes(label)) continue;
+      if (!['曲风','推荐标签','语种','BPM','作词','作曲','编曲','影视节目','关联作品','游戏','角色歌','歌曲故事','歌曲介绍'].includes(label)) continue;
       const values = field.resources?.map(r=>r.uiElement?.mainTitle?.title).filter(Boolean).slice(0,5);
       if (values?.length) data[label] = values;
     }

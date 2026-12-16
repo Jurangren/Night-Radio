@@ -1,7 +1,6 @@
 const Database = require('better-sqlite3');
-const path = require('path');
 
-const db = new Database(path.join(__dirname, '../tim.db'));
+const db = new Database(require('./paths').database);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS messages (
@@ -143,6 +142,12 @@ function getRandomFromLibrary(count = 10, excludeIds = []) {
   return db.prepare(query).all(...excludeIds.map(String), count);
 }
 
+// Include the entire local history, not just the rows displayed in the log.
+function knownSongIds() {
+  return new Set(db.prepare('SELECT song_id FROM plays UNION SELECT song_id FROM library')
+    .pluck().all().map(String));
+}
+
 function getLibraryStats() {
   const total = db.prepare('SELECT COUNT(*) as c FROM library').get().c;
   const artists = db.prepare('SELECT COUNT(DISTINCT artist) as c FROM library').get().c;
@@ -160,5 +165,5 @@ function getLibraryStats() {
 module.exports = {
   getMessages, addMessage, addIntro, voiceLines, addPlay, endPlay, getRecentPlays, playsOn, libraryItem,
   getPref, setPref, setNowPlaying, getNowPlaying,
-  searchLibrary, getRandomFromLibrary, getLibraryStats,
+  searchLibrary, getRandomFromLibrary, getLibraryStats, knownSongIds,
 };

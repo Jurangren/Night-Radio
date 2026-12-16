@@ -111,31 +111,105 @@ function createTimeline({ $, api, esc }) {
     $('#axisLength').textContent=len ? `时长 ${Math.floor(len/60)}:${String(len%60).padStart(2,'0')}`:'';
     showArt(song);
   }
+  // Keep shared covers alive across moves. Read real positions before cancelling the
+  // last flight, so a quick reversal starts exactly where each card was on screen.
+  let lastIndex = -1;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  function makeCard(s,index) {
+    const btn=document.createElement('button');
+    btn.dataset.index=index;
+    btn.title=`${s.song_name} · ${s.artist}`;
+    btn.innerHTML=`<span class="axis-thumb"></span><time>${stamp(s.start)}</time><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <strong>${esc(s.song_name)}</strong><small>${esc(s.artist)}</small>`;
+    covers.get(s.song_id)?.then(url=>{
+      if (!url || !btn.isConnected) return;
+      const img=new Image();img.alt='';img.onload=()=>img.classList.add('ready');img.src=url;
+      $('.axis-thumb',btn).replaceChildren(img);
+    });
+    return btn;
+  }
   function neighbors(t) {
     if (!songs.length) {cards.replaceChildren();return;}
     const i=Math.max(0,songs.findLastIndex(s=>s.start<=t));
     const first=clamp(i-3,0,Math.max(0,songs.length-7));
-    if (first!==listStart) {
+    const active=t>=songs[i].start && t<songs[i].end;
+    const delta=lastIndex<0 ? 0 : i-lastIndex;
+    const move=delta && !still.matches && !!cards.animate && !!cards.clientWidth;
+    const prior=new Map();
+    const visible=[...cards.children].filter(btn=>!btn.inert);
+    if (!delta && first===listStart && visible.length===Math.min(7,songs.length)) {
+      const target=visible[i-first];
+      if(target) target.setAttribute('aria-pressed',String(active));
+      return;
+    }
+    for(const btn of [...cards.children]) {
+      if(btn.inert) {btn.remove();continue;}
+      if(move) prior.set(+btn.dataset.index,{btn,x:btn.getBoundingClientRect().left});
+      if(delta) btn.flight?.cancel();
+    }
+    if (first!==listStart || cards.children.length!==Math.min(7,songs.length)) {
       listStart=first;
       const rows=songs.slice(first,first+7);
       fetchArt(rows);
-      cards.innerHTML=rows.map((s,j)=>`<button data-index="${first+j}" title="${esc(s.song_name)} · ${esc(s.artist)}">
-        <span class="axis-thumb"></span><time>${stamp(s.start)}</time><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <strong>${esc(s.song_name)}</strong><small>${esc(s.artist)}</small></button>`).join('');
-      for (const btn of cards.children) {
-        const song=songs[btn.dataset.index];
-        covers.get(song.song_id)?.then(url=>{ if(url && btn.isConnected) {
-          const img=new Image();img.alt='';img.onload=()=>img.classList.add('ready');img.src=url;$('.axis-thumb',btn).replaceChildren(img);
-        }});
-      }
+      const buttons=rows.map((s,j)=>prior.get(first+j)?.btn || makeCard(s,first+j));
+      cards.replaceChildren(...buttons);
     }
-    for (const btn of cards.children) btn.setAttribute('aria-pressed',String(+btn.dataset.index===i && t>=songs[i].start && t<songs[i].end));
-    const target=cards.querySelector('[aria-pressed=true]');
-    if(target) cards.scrollLeft=target.offsetLeft-(cards.clientWidth-target.offsetWidth)/2;
+    lastIndex=i;
+    const buttons=[...cards.children];
+    for (const btn of buttons) btn.setAttribute('aria-pressed',String(+btn.dataset.index===i && active));
+    const target=buttons[i-first];
+    if (target) cards.scrollLeft=target.offsetLeft-(cards.clientWidth-target.offsetWidth)/2;
+    if(!move || !prior.size) return;
+    const steps=Math.abs(delta), dir=Math.sign(delta);
+    const pitch=buttons[0].offsetWidth+parseFloat(getComputedStyle(cards).columnGap);
+    const distance=dir*Math.min(steps*pitch,cards.clientWidth+pitch);
+    const intensity=Math.min(1,Math.log2(steps)/5);
+    const duration=600-270*intensity;
+    const ease='cubic-bezier(.2,.75,.24,1)';
+    const destinations=buttons.map(btn=>btn.getBoundingClientRect().left);
+    const origin=cards.getBoundingClientRect().left-cards.scrollLeft;
+    for (const [j,btn] of buttons.entries()) {
+      const key=+btn.dataset.index, from=prior.get(key);
+      prior.delete(key);
+      const dx=from ? from.x-destinations[j] : distance;
+      // At the first/last three songs the window stays put; nudge it with the selection.
+      if (Math.abs(dx)<1) {
+        const nudge = -dir*Math.min(pitch*.22,18+steps*5);
+        btn.flight=btn.animate([{transform:'translateX(0)'},
+          {transform:`translateX(${nudge}px) scale(.977)`,offset:.32},
+          {transform:'translateX(0)'}],{duration,easing:'ease-out'});
+        continue;
+      }
+      const delay=(dir>0 ? j : buttons.length-1-j)*(1-intensity)*9;
+      btn.flight=btn.animate([
+        {transform:`translateX(${dx}px)`,opacity:from?1:.35},
+        {transform:`translateX(${dx*.56}px) perspective(800px) rotateY(${-dir*(4+intensity*9)}deg) scale(.964)`,
+          filter:`blur(${intensity*3.5}px) brightness(1.16)`,offset:.41},
+        {transform:'translateX(0)',opacity:1,filter:'none'}
+      ],{duration,delay,easing:ease,fill:'backwards'});
+    }
+    // Outgoing cards ride off the edge instead of disappearing on the first frame.
+    for(const {btn,x} of prior.values()) {
+      btn.inert=true;
+      btn.removeAttribute('aria-pressed');
+      btn.classList.add('axis-exit');
+      btn.style.left=`${x-origin}px`;
+      btn.style.width=`${buttons[0].offsetWidth}px`;
+      cards.append(btn);
+      const exit=btn.animate([{transform:'none',opacity:1},
+        {transform:`translateX(${-distance}px) scale(.94)`,opacity:0,filter:`blur(${2+intensity*5}px)`}],
+        {duration:duration*.84,easing:ease});
+      exit.onfinish=()=>btn.remove();
+    }
+    if (active) {
+      target.style.setProperty('--sweep',dir>0?'normal':'reverse');
+      target.animate([{boxShadow:'0 0 0 transparent'},{boxShadow:'0 0 28px #ac8cff99',offset:.5},
+        {boxShadow:'0 0 0 transparent'}],{duration:duration+250});
+    }
   }
   function select(t,recenter=false) {
     if(!data) return;
-    clearTimeout(previewTimer);
+    clearTimeout(previewTimer);previewTimer=null;
     selected=clamp(t,0,DAY-1);
     if(recenter || selected<left || selected>=left+span) {
       left=clamp(selected-span/2,0,DAY-span);
@@ -175,8 +249,11 @@ function createTimeline({ $, api, esc }) {
     rail.onpointermove=e=>{
       if (!data || !songs.length) return;
       const t=hoverTime=at(e);
-      preview(t); clearTimeout(previewTimer);
-      previewTimer=setTimeout(()=>neighbors(t),130);
+      preview(t);
+      if (!previewTimer) previewTimer=setTimeout(()=>{
+        previewTimer=null;
+        if (hoverTime!==null) neighbors(hoverTime);
+      },95);
     };
     rail.onpointerleave=()=>{hoverTime=null;select(selected);};
     rail.onclick=e=>pin(at(e));
@@ -226,7 +303,7 @@ function createTimeline({ $, api, esc }) {
       clearTimeout(previewTimer);clearTimeout(artworkTimer);
       $('#cursor').hidden=true;
       for (const id of ['axisNow','prevSong','nextSong']) $('#'+id).disabled=true;
-      data=null;songs=[];pointed=-2;hoverTime=null;follow=true;
+      data=null;songs=[];pointed=-2;hoverTime=null;follow=true;lastIndex=-1;listStart=-1;previewTimer=null;
       cards.replaceChildren();$('#segments').replaceChildren();$('#ticks').replaceChildren();art.hidden=true;
       $('#hoverName').textContent='正在读取播出记录…';$('#dayCount').textContent='正在读取…';
       for(const id of ['axisState','axisIndex','hoverBy','hoverTime','axisLength']) $('#'+id).textContent='';
@@ -250,7 +327,7 @@ function createTimeline({ $, api, esc }) {
       $('#axisNow').disabled=!songs.length;
       $('#cursor').hidden=!songs.length;
       $('#pageTimeline').classList.toggle('no-plays',!songs.length);
-      pointed=-2; listStart=-1;
+      pointed=-2;
       if(reset || follow) latest();
       else {paint();select(selected);}
       if (hoverTime!==null && hoverTime>=left && hoverTime<left+span) {

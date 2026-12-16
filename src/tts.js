@@ -5,7 +5,7 @@ const path = require('path');
 
 const openai = require('./openai');
 
-const CACHE_DIR = path.join(__dirname, '../cache/tts');
+const CACHE_DIR = require('./paths').tts;
 if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
 
 // 设置每次调用时读取 → 改设置页后立即生效（热加载）

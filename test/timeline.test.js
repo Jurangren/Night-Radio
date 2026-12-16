@@ -10,7 +10,7 @@ test('daily timeline includes all plays in local time even past the recent-histo
   try {
     const api = {};
     vm.runInNewContext(readFileSync(require.resolve('../src/state'),'utf8'), {
-      module:api, __dirname:__dirname, require:id => id==='better-sqlite3' ? function(){ return db; } : require(id),
+      module:api, __dirname:__dirname, require:id => id==='./paths'?{database:':memory:'}:id==='better-sqlite3' ? function(){ return db; } : require(id),
     });
     const insert = db.prepare('INSERT INTO plays (song_id,played_at) VALUES (?,?)');
     const midnight = new Date(2026,11,16).getTime()/1000;

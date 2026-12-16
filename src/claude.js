@@ -110,7 +110,7 @@ function buildLibraryContext() {
     const stats = state.getLibraryStats();
     if (!stats.total) return '';
     const topArtists = stats.topArtists.slice(0, 15).map(a => a.artist).join('、');
-    return `\n## 本地曲库\n曲库共 ${stats.total} 首歌。高频艺术家（前15）：${topArtists}。\n推荐时优先从曲库里选歌——这些都是用户标记过"喜欢"的，直接匹配曲库中存在的歌名。`;
+    return `\n## 本地曲库\n曲库共 ${stats.total} 首歌。高频艺术家（前15）：${topArtists}。\n曲库包含红心、最近播放与听歌排行，并非全部已收藏。明确点歌不限于本地曲库。`;
   } catch {
     return '';
   }
@@ -461,7 +461,7 @@ async function recommend(recentlyPlayed = []) {
   const recentIds = (recentlyPlayed || []).map(r => String(r.song_id || r.id || ''));
   const candidates = pool.length ? account.pickFromPool(pool, 40, recentIds, { spreadArtists: false }) : [];
   const candidateCtx = candidates.length
-    ? `\n## 可点歌曲候选池（本次实时拉取，共 ${pool.length} 首，这里列出 40 首）\n${candidates.map((c, i) => `${i + 1}. ${c.name} - ${c.artist}${c.tags?.length ? `（${c.tags.join('/')}）` : ''}`).join('\n')}\n\n**play 里的 10 首歌必须逐字照抄上面列表里的某一项（歌名和艺人不能改、不能编）**。
+    ? `\n## 可点歌曲候选池（本次实时拉取，共 ${pool.length} 首，这里列出 40 首）\n${candidates.map((c, i) => `${i + 1}. ${c.name} - ${c.artist}${c.album ? `〔专辑：${c.album}〕` : ''}${c.tags?.length ? `（${c.tags.join('/')}）` : ''}`).join('\n')}\n\n**play 里的 10 首歌必须逐字照抄上面列表里的某一项（歌名和艺人不能改、不能编）**。
 **say 里只能提上面候选池里的歌名与艺术家，绝对不能提任何其他歌手（否则就是违规）**。\n`
     : '';
 

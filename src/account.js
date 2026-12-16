@@ -4,8 +4,8 @@ const axios = require('axios');
 
 const BASE = () => process.env.NCM_API_BASE || 'http://localhost:3001';
 
-async function get(path, params = {}) {
-  const { data } = await axios.get(`${BASE()}${path}`, { params, timeout: 25000 });
+async function get(path, params = {}, timeout = 25000) {
+  const { data } = await axios.get(`${BASE()}${path}`, { params, timeout });
   return data;
 }
 
@@ -33,18 +33,18 @@ async function getAccount() {
 }
 
 // 听歌排行 type: 0=总榜(所有时间) 1=周榜(最近一周)
-async function getRecord(type = 0) {
+async function getRecord(type = 0, timeout) {
   try {
-    const data = await get('/user/record', { type: String(type) });
+    const data = await get('/user/record', { type: String(type) }, timeout);
     const rows = type === 1 ? (data?.weekData || []) : (data?.allData || []);
-    return rows.map(r => pickSong(r.song, { playCount: r.playCount || 0, score: r.score || 0 })).filter(s => s.id);
+    return rows.map(r => pickSong(r.song, { playCount: r.playCount || 0, score: r.score || 0 })).filter(s => s?.id);
   } catch { return []; }
 }
 
 // 最近播放
-async function getRecent(limit = 100) {
+async function getRecent(limit = 100, timeout) {
   try {
-    const data = await get('/user/recent-songs', { limit: String(limit) });
+    const data = await get('/user/recent-songs', { limit: String(limit) }, timeout);
     const list = data?.data?.list || [];
     return list.map(row => pickSong(row.data || row, { playTime: row.playTime || 0 }))
       .filter(s => s && s.id && s.name);

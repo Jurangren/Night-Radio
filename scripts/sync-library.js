@@ -2,12 +2,11 @@
 // 用法：node scripts/sync-library.js
 // 需要 ncm-server 正在运行（NCM_API_BASE，默认 http://127.0.0.1:3001）并已登录。
 require('dotenv').config();
-const path = require('path');
 const Database = require('better-sqlite3');
 const axios = require('axios');
 
 const BASE = process.env.NCM_API_BASE || 'http://127.0.0.1:3001';
-const db = new Database(path.join(__dirname, '../tim.db'));
+const db = new Database(require('../src/paths').database);
 db.exec(`
   CREATE TABLE IF NOT EXISTS library (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

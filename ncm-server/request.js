@@ -1,6 +1,5 @@
 const axios = require('axios');
 const fs = require('fs');
-const path = require('path');
 const { weapiEncrypt, linuxapiEncrypt } = require('./crypto');
 
 const HEADERS = {
@@ -9,7 +8,7 @@ const HEADERS = {
   'Content-Type': 'application/x-www-form-urlencoded',
 };
 
-const COOKIE_FILE = path.join(__dirname, '../.ncm_cookie');
+const COOKIE_FILE = require('../src/paths').cookie;
 
 // 启动时从文件恢复 cookie
 let _cookie = (() => {

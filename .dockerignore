@@ -1,0 +1,27 @@
+# Only the files needed to build the image. Excludes local modules, .env, DB,
+# login state, runtime settings, listening profile, screenshots and caches.
+**
+!package.json
+!package-lock.json
+!server.js
+!src/
+!src/*.js
+!pwa/
+!pwa/**
+!prompts/
+!prompts/**
+!scripts/
+!scripts/start-local.js
+!scripts/sync-library.js
+!ncm-server/
+!ncm-server/*.js
+!ncm-server/package.json
+!ncm-server/package-lock.json
+!user/
+!user/routines.md
+!user/mood-rules.md
+**/node_modules
+**/.env*
+**/.ncm_cookie
+**/runtime.json
+**/*.db*

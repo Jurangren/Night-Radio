@@ -15,10 +15,10 @@ function load(name, stubs, extra={}) {
 }
 
 test('discovery is one in four, verified against hearts and never drawn from arbitrary unliked library rows',()=>{
-  const {choose}=load('mix',{'./ncm':{},'./state':{},'./resolve':{toSec:Number}});
+  const {choose}=load('mix',{'./ncm':{},'./state':{},'./resolve':{toSec:Number},'./account':{},'./prompts':{},'./quiet':{}});
   const liked=new Set(songs.slice(0,12).map(s=>s.id));
   const result=choose({liked,candidates:songs,personal:[songs[2],...songs.slice(13),songs[13]],
-    exclude:new Set(['1','15']),recent:new Set(['14']),count:12});
+    exclude:new Set(['1','15']),known:new Set(['14']),count:12});
   assert.equal(result.length,12);
   assert.equal(new Set(result.map(s=>s.id)).size,12);
   result.forEach((s,i)=>{
@@ -60,4 +60,46 @@ test('take only top ten hot comment texts, not names, profiles or links',async()
   const info=await ctx.describe({id:'1'},5);
   assert.equal(info.热评线索.length,10);assert.equal(info.热评线索.at(-1),'线索9');
   assert.doesNotMatch(JSON.stringify(info),/private|example.org/);
+});
+
+test('discovery slots exclude history even when daily recommendations are exhausted',async()=>{
+  const liked=new Set(songs.slice(0,12).map(s=>s.id));
+  const {buildMix}=load('mix',{
+    './ncm':{likedIds:async()=>liked,getRecommend:async()=>songs.slice(12,17),similar:async()=>songs.slice(17)},
+    './state':{knownSongIds:()=>new Set(['13','14']),getRandomFromLibrary:()=>songs.slice(0,12)},
+    './account':{getRecent:async()=>[songs[14]],getRecord:async type=>[songs[15+type]]},
+    './resolve':{toSec:Number},'./prompts':{get:()=>''},'./quiet':require('../src/quiet'),
+  });
+  const result=await buildMix([],()=>new Set());
+  assert.equal(result.length,12);
+  assert.deepEqual(Array.from(result.filter(s=>s.discovery),s=>s.id),['18','19','20']);
+  assert.ok(result.every((s,i)=>liked.has(s.id)===(i%4!==3)));
+});
+
+test('quiet time uses editable Beijing intervals, verified instrumentals and familiar albums',async()=>{
+  const quiet=require('../src/quiet');
+  const rules='## 固定安静时段\n00:00–08:00、13:00–14:15，Galgame 纯音乐';
+  for(const [hm,on] of Object.entries({'00:00':true,'07:59':true,'08:00':false,'12:59':false,'13:00':true,'14:14':true,'14:15':false,'23:59':false})) {
+    assert.equal(quiet.quietHours(rules,Date.parse(`2026-12-16T${hm}:00+08:00`)),on,hm);
+  }
+  assert.equal(quiet.quietHours('',Date.parse('2026-12-16T13:00:00+08:00')),false);
+  const album='CLANNAD Original Soundtrack', frequent=new Set(['10']);
+  assert.ok(quiet.score({id:'10',name:'Piano',album},frequent)>quiet.score({id:'11',name:'Piano',album},frequent));
+  assert.equal(quiet.score({name:'Battle Theme',album},frequent),-1);
+  assert.equal(quiet.score({name:'Piano',album:'TVアニメ CLANNAD'},frequent),-1);
+  const result=await quiet.instrumentals(songs.slice(0,4),4,{getLyric:async id=>{
+    if(id==='4')throw Error('timeout');
+    return {lyric:id==='1'?'[00:00]纯音乐，请欣赏':id==='2'?'这是歌词':''};
+  }});
+  assert.deepEqual(result.map(s=>s.id),['1']);
+});
+
+test('work and scene credits and translated track name survive NetEase metadata parsing',async()=>{
+  const music={comment_hot:async()=>({}),song_detail:async()=>({body:{songs:[{tns:['译名'],alia:['场景曲']}]}}),
+    song_wiki_summary:async()=>({body:{data:{blocks:[{code:'SONG_PLAY_ABOUT_SONG_BASIC',creatives:[{
+      uiElement:{mainTitle:{title:'影视节目'}},resources:[{uiElement:{mainTitle:{title:'游戏《示例》场景音乐'}}}],
+    }]}]}}})};
+  const ctx=load('song-context',{'./ncm':{getLyric:async()=>({})},'./lyrics':{pairLyrics:()=>[]},NeteaseCloudMusicApi:music});
+  const info=(await ctx.describe({id:'11'})).网易云资料;
+  assert.equal(info.影视节目[0],'游戏《示例》场景音乐');assert.equal(info.译名[0],'译名');
 });

@@ -38,7 +38,7 @@ test('speech lines stay private in persisted intro and chat records, duplicate p
   try {
     const module={exports:{}};
     vm.runInNewContext(fs.readFileSync(require.resolve('../src/state'),'utf8'),{
-      module, __dirname, require:id=>id==='better-sqlite3'?function(){return db;}:require(id),
+      module, __dirname, require:id=>id==='./paths'?{database:':memory:'}:id==='better-sqlite3'?function(){return db;}:require(id),
     });
     const store=module.exports;
     const play=store.addPlay({id:'9',name:'Rain',artist:'A'});

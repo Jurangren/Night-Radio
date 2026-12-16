@@ -14,7 +14,7 @@ const wss = new WebSocket.Server({ server });
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'pwa')));
-app.use('/tts', express.static(path.join(__dirname, 'cache/tts')));
+app.use('/tts', express.static(require('./src/paths').tts));
 
 // WebSocket — 推送 now-playing 状态给 PWA
 const clients = new Set();

@@ -67,6 +67,23 @@ Tender Night Radio 是一个由 AI 担任 DJ 的私人音乐电台：它读你�
 - 聊天消息使用数据库时间戳（含秒）。AI 每次请求附带当前歌词、播放时刻及网易云真实资料；DJ 串讲按实际歌曲生成，朗读时音乐降幅可调或关闭。
 - Windows / macOS 通过 Media Session 提供封面、元数据、进度以及播放/暂停/停止/前后曲控制（浏览器与系统支持的那些）。
 
+## Docker Compose 部署
+
+在项目根目录将 `.env.example` 复制为 `.env`，填写需要的模型和 TTS 配置。已有 `.env` 不要覆盖。确保主机的 3001、3002 没有被本地版占用。
+
+```sh
+docker compose up -d --build
+docker compose ps
+# 浏览器打开 http://localhost:3001/qr-login 扫码登录，然后同步私人曲库：
+docker compose exec tim-radio npm run sync:library
+# 电台：http://localhost:3002/ ；查看日志：
+docker compose logs -f --tail=100 tim-radio
+```
+
+- 同一容器启动电台和网易云代理，内置 FFmpeg、ffprobe，默认北京时间。服务只映射到宿主机回环地址，远程使用请通过受保护的访问方式转发两个端口，不要将私人管理接口直接暴露到公网。
+- `radio-data` 命名卷在 `/var/lib/tim-radio` 保留曲库、历史、登录、提示词设置、TTS 缓存和日志；`./user` 只读挂载。首次启动不会自动导入宿主机的私人数据。换版本前备份该卷，保留卷再重建容器，不要执行 `docker compose down -v`。
+- 更新：`docker compose up -d --build`。修改 `.env` 后使用 `docker compose up -d --force-recreate`。停止：`docker compose down`。模型若在宿主机，请填写容器能访问的地址，不是容器内的 localhost。
+
 ## 快速开始
 
 要求：Node.js 22、npm、PATH 中可用的 ffmpeg 和 ffprobe；一个可用的网易云音乐账号（扫码登录）；DeepSeek / Fish Audio / OpenWeather 的 key（可选，缺省时会降级）。

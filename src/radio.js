@@ -146,9 +146,9 @@ async function fallbackItems(count = 8) {
 }
 
 // Re-check exclusions after the asynchronous personalized lookups, before committing.
-async function mix(preferred = [], count = 12) {
+async function mix(preferred = [], count = 12, at = Date.now()) {
   let items;
-  try { items = await buildMix(preferred,knownIds,count); }
+  try { items = await buildMix(preferred,knownIds,count,at); }
   catch (err) { console.warn('[radio] 无法核对红心，降级到可用曲库：',err.message); }
   if (items?.length) return items;
   return (await fallbackItems(count)).slice(0,count);
@@ -175,7 +175,10 @@ async function fill({manual=false, startup=false} = {}) {
   E.filling = (async()=>{
     const wantAI = !startup && (manual || E.listeners > 0) && Date.now() >= E.aiUntil;
     const preferred = wantAI ? (await aiRecommend(state.getRecentPlays(30))).items : [];
-    const items = await mix(preferred);
+    // Plan automatic batches for the time at which they will actually start.
+    const remaining = E.seg ? Math.max(0,E.seg.startedAt + E.seg.dur*1000-Date.now()) : 0;
+    const queuedMs = E.queue.reduce((sum,item)=>sum+toSec(item.duration)*1000,0);
+    const items = await mix(preferred,12,Date.now()+remaining+queuedMs);
     const before = E.queue.length;
     pushItems(items);
     const added = E.queue.slice(before);

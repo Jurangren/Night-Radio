@@ -3,6 +3,9 @@
 const ncm = require('./ncm');
 const state = require('./state');
 const { toSec } = require('./resolve');
+const account = require('./account');
+const prompts = require('./prompts');
+const quiet = require('./quiet');
 
 function normalize(song) {
   if (!song) return null;
@@ -14,21 +17,19 @@ function normalize(song) {
     duration: toSec(song.dt || song.duration) };
 }
 
-function choose({liked, candidates, personal, exclude, count, recent}) {
+function choose({liked, candidates, personal, exclude, count, known}) {
   const used = new Set(exclude);
   const hearts = [], discoveries = [];
   function add(raw, personalized) {
     const song = normalize(raw);
     if (!song || used.has(song.id)) return;
     if (liked.has(song.id)) hearts.push(song);
-    else if (personalized) discoveries.push({ ...song, discovery:true });
+    else if (personalized && !known.has(song.id)) discoveries.push({ ...song, discovery:true });
     else return;
     used.add(song.id);
   }
   for (const song of candidates) add(song,false);
   for (const song of personal) add(song,true);
-  // Prefer fresh recommendations over previously aired tracks, retaining provider ranking.
-  discoveries.sort((a,b)=>Number(recent.has(a.id))-Number(recent.has(b.id)));
   const groups = Math.min(Math.floor(count/4), Math.floor(hearts.length/3), discoveries.length);
   const songs = [];
   for (let i=0; i<groups; i++) songs.push(...hearts.slice(i*3,i*3+3),discoveries[i]);
@@ -36,13 +37,50 @@ function choose({liked, candidates, personal, exclude, count, recent}) {
   return songs.length ? songs : (hearts.length ? hearts : discoveries).slice(0,count);
 }
 
-async function buildMix(preferred, getExcluded, count = 12) {
-  const [liked, daily] = await Promise.all([ncm.likedIds(), ncm.getRecommend(50).catch(()=>[])]);
-  const recent = new Set(state.getRecentPlays(100).map(p=>String(p.song_id)));
+async function quietMix({liked,preferred,personal,known,getExcluded,count,frequent}) {
+  const excluded=getExcluded();
+  const rank = rows=>{
+    const unique=new Map();
+    for (const raw of rows) {
+      const s=normalize(raw);
+      if(!s || unique.has(s.id) || excluded.has(s.id)) continue;
+      const weight=quiet.score(s,frequent);
+      if(weight>=0) unique.set(s.id,{...s,weight});
+    }
+    return [...unique.values()].sort((a,b)=>b.weight-a.weight);
+  };
+  const library=state.getRandomFromLibrary(-1,[]);
+  const pool=rank([...preferred,...library]);
+  const hearts=pool.filter(s=>liked.has(s.id));
+  const familiar=hearts.length?hearts:pool;
+  const [candidates,...similar]=await Promise.all([
+    quiet.instrumentals(familiar,count,ncm),
+    ...hearts.slice(0,2).map(s=>ncm.similar(s.id).catch(()=>[])),
+  ]);
+  if(!candidates.length) return [];
+  const fresh=rank([...personal,...similar.flat()]).filter(s=>!liked.has(s.id)&&!known.has(s.id));
+  const discoveries=await quiet.instrumentals(fresh,count/4,ncm);
+  const mix=choose({liked,candidates,personal:discoveries,known,exclude:getExcluded(),count});
+  return mix.length ? mix : candidates.filter(s=>!getExcluded().has(s.id));
+}
+
+async function buildMix(preferred, getExcluded, count = 12, at = Date.now()) {
+  const [liked,daily,recent,week,allTime]=await Promise.all([
+    ncm.likedIds(),ncm.getRecommend(50).catch(()=>[]),account.getRecent(300,4500),
+    account.getRecord(1,4500),account.getRecord(0,4500),
+  ]);
+  const known=state.knownSongIds();
+  const frequent=new Set([...week,...allTime].map(s=>s.id));
+  for(const id of frequent) known.add(id);
+  for(const row of recent) known.add(row.id);
+  if (quiet.quietHours(prompts.get('routines'),at)) {
+    const calm=await quietMix({liked,preferred,personal:daily,known,getExcluded,count,frequent});
+    if(calm.length) return calm;
+  }
   const local = state.getRandomFromLibrary(Math.max(80,count*3),[...getExcluded()]);
   const candidates = [...preferred,...local];
   const personal = [...daily];
-  const sample = () => choose({liked,candidates,personal,count,recent,exclude:getExcluded()});
+  const sample = () => choose({liked,candidates,personal,count,known,exclude:getExcluded()});
   const first = sample();
   const tasks = [];
   const denied = getExcluded();
@@ -52,7 +90,7 @@ async function buildMix(preferred, getExcluded, count = 12) {
   if (first.filter(s=>!s.discovery).length < count*3/4 && seeds.length) {
     tasks.push(ncm.details(rotated.slice(0,count*2)).then(items=>candidates.push(...items)));
   }
-  if (first.filter(s=>s.discovery && !recent.has(s.id)).length < count/4) {
+  if (first.filter(s=>s.discovery).length < count/4) {
     // Daily recommendations can be exhausted during all-day playback. Branch out from
     // actual favorites, not random popular tracks or the user's unfiltered play history.
     for (const id of rotated.slice(0,3)) tasks.push(ncm.similar(id).then(items=>personal.push(...items)));

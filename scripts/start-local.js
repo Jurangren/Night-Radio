@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 
 const root = path.join(__dirname, '..');
-const logs = path.join(root, 'logs');
+const logs = require('../src/paths').logs;
 fs.mkdirSync(logs, { recursive: true });
 
 function loadEnv() {

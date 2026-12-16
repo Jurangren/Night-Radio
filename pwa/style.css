@@ -199,6 +199,7 @@ input[role=switch]:checked::before { transform: translateX(16px); background: #2
 #logRefresh { margin-left: auto; }
 .page-body { padding: var(--side); flex: 1; }
 .filter-box { height: 46px; padding: 0 16px; gap: 12px; }
+.library-scope { color:var(--muted); font-size:13px; margin-top:14px; }
 .stats { display: grid; grid-template-columns: repeat(4,1fr); margin: 24px 0; text-align: center; }
 .stat { display: grid; gap: 2px; }
 .stat + .stat { border-left: 1px solid var(--line); }
@@ -756,6 +757,10 @@ input[role=switch]:checked::before { transform: translateX(16px); background: #2
 .axis-thumb img { width:100%; height:100%; object-fit:cover; opacity:0; transition:transform .6s,opacity .32s; }
 .axis-thumb img.ready { opacity:1; }
 #dayList button::before { content:''; z-index:-1; background:linear-gradient(180deg,#03081d21,transparent 32%,#090a1ed4 84%,#06091af7); box-shadow:inset 0 0 0 1px #ffffff20; }
+#dayList button.axis-exit { position:absolute; top:6px; pointer-events:none; scroll-snap-align:none; }
+#dayList button[aria-pressed=true]::after { content:''; position:absolute; inset:0; pointer-events:none; background:linear-gradient(110deg,transparent 24%,#a9dfff24 40%,#fff8 50%,#fac2ff30 61%,transparent 76%); animation:axis-glint .68s .08s ease-out var(--sweep,normal) both; }
+@keyframes axis-glint { from { transform:translateX(-110%); } to { transform:translateX(110%); } }
+@media(prefers-reduced-motion:reduce) { #dayList button[aria-pressed=true]::after { display:none; } }
 #dayList button:hover { transform:translateY(-4px); }
 #dayList button:hover img { transform:scale(1.07); }
 #dayList button[aria-pressed=true] { outline:2px solid #d4caff; outline-offset:-2px; }

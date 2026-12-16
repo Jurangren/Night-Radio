@@ -1,9 +1,8 @@
 // 运行时设置中心：前端设置页改这里，立即生效（热加载），并跨进程共享。
 // 存成 runtime.json，主服务与 ncm-server 都读同一份；不重启即可切换音质 / 模型 / TTS 等。
 const fs = require('fs');
-const path = require('path');
 
-const FILE = path.join(__dirname, '../runtime.json');
+const FILE = require('./paths').settings;
 
 const DEFAULTS = {
   // 音质：jymaster(超清母带) → hires → lossless(无损) → exhigh(320k) → higher(192k) → standard(128k)

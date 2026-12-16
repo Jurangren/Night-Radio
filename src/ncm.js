@@ -63,7 +63,7 @@ async function getSongUrl(songId, level = 'lossless') {
 
 async function getLyric(songId) {
   const { data } = await axios.get(`${BASE}/lyric`, { timeout:5000, params: { id: songId } });
-  return { lyric: data.lrc?.lyric || '', translation: data.tlyric?.lyric || '' };
+  return { lyric: data.lrc?.lyric || '', translation: data.tlyric?.lyric || '', instrumental: data.nolyric === true };
 }
 
 async function favorite(id, liked) {

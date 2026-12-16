@@ -1,6 +1,5 @@
 // Album / song artwork lookup via NetEase metadata, cached in memory.
 // Uses the same cookie as the bundled ncm-server so private/VIP metadata works.
-const path = require('path');
 
 let ncmApi = null;
 try { ncmApi = require('NeteaseCloudMusicApi'); } catch (e) { console.warn('[covers] NeteaseCloudMusicApi 未安装，封面将不可用'); }
@@ -11,7 +10,7 @@ function readCookie() {
     const { getCookie } = require('../ncm-server/request');
     return getCookie() || '';
   } catch {
-    try { return require('fs').readFileSync(path.join(__dirname, '../.ncm_cookie'), 'utf8').trim(); }
+    try { return require('fs').readFileSync(require('./paths').cookie, 'utf8').trim(); }
     catch { return ''; }
   }
 }
