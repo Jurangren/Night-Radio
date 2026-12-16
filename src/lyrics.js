@@ -7,6 +7,8 @@ function parse(text) {
     if (!stamps.length) continue;
     const last = stamps[stamps.length-1];
     const content = line.slice(last.index + last[0].length).trim();
+    const marker = content.replace(/[\s，。！？!,.、~～【】（）()\[\]：:♪♫-]/g,'');
+    if (/^(?:纯音乐(?:请欣赏)?|纯音乐作品请欣赏|此歌曲为纯音乐请欣赏|暂无歌词|无歌词|该歌曲暂无歌词|instrumental|no lyrics)$/i.test(marker)) continue;
     if (!content || /^(作词|作曲|编曲|制作人?|出品|监制|词|曲|混音|母带|吉他|贝斯|鼓|键盘|和声|录音|发行)\s*[:：]/.test(content)) continue;
     for (const [,m,s,f=''] of stamps) {
       const ms = (Number(m)*60+Number(s))*1000 + Number(f.padEnd(3,'0')) - offset;

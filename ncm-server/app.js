@@ -318,6 +318,17 @@ app.get('/user/recent-songs', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message, code: e.body?.code }); }
 });
 
+// Use the signed-in account only. NetEase's SDK requires the literal string "false" to unlike.
+app.post('/song/like', async (req,res) => {
+  const { id, liked } = req.body;
+  if (!/^\d+$/.test(id) || typeof liked !== 'boolean') return res.status(400).json({error:'无效的收藏请求'});
+  try {
+    const response = await ncmApi.like({id:String(id),like:String(liked),cookie:getCookie()});
+    if (response.body?.code !== 200) throw new Error('网易云未确认操作');
+    res.json({ok:true});
+  } catch { res.status(502).json({error:'网易云未能更新收藏，请确认登录状态'}); }
+});
+
 // ── 我喜欢的音乐（likelist） ──
 const likeCache = new Map();
 app.get('/user/likelist', async (req, res) => {

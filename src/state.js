@@ -38,16 +38,22 @@ db.exec(`
 
 // 消息历史（最近 20 条）
 function getMessages(limit = 20) {
-  return db.prepare('SELECT role, content FROM messages ORDER BY id DESC LIMIT ?').all(limit).reverse();
+  return db.prepare('SELECT role, content, created_at FROM messages ORDER BY id DESC LIMIT ?').all(limit).reverse();
 }
-function addMessage(role, content) {
-  db.prepare('INSERT INTO messages (role, content) VALUES (?, ?)').run(role, content);
+function addMessage(role, content, at = Math.floor(Date.now()/1000)) {
+  db.prepare('INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)').run(role, content, at);
 }
 
-// 播放记录
+// Keep past rows intact. Only new broadcasts have exact segment boundaries.
+const playColumns = db.pragma('table_info(plays)').map(c=>c.name);
+if (!playColumns.includes('ended_at')) db.exec('ALTER TABLE plays ADD COLUMN ended_at INTEGER');
+if (!playColumns.includes('length_sec')) db.exec('ALTER TABLE plays ADD COLUMN length_sec REAL');
 function addPlay(song) {
-  db.prepare('INSERT INTO plays (song_id, song_name, artist) VALUES (?, ?, ?)')
-    .run(song.id, song.name, song.artist);
+  return db.prepare('INSERT INTO plays (song_id, song_name, artist, length_sec) VALUES (?, ?, ?, ?)')
+    .run(song.id, song.name, song.artist, song.duration || null).lastInsertRowid;
+}
+function endPlay(id) {
+  if (id) db.prepare('UPDATE plays SET ended_at = unixepoch() WHERE id=?').run(id);
 }
 // Calendar days follow the station host's time zone. Range boundaries handle DST.
 function playsOn(day) {
@@ -56,10 +62,11 @@ function playsOn(day) {
   const start = new Date(y,m-1,d);
   if (start.getFullYear() !== y || start.getMonth() !== m-1 || start.getDate() !== d) return null;
   const end = new Date(y,m-1,d+1);
-  return db.prepare(`SELECT plays.id,plays.song_id,plays.song_name,plays.artist,plays.played_at,
-    strftime('%H:%M:%S',played_at,'unixepoch','localtime') AS time,library.album,library.duration
-    FROM plays LEFT JOIN library USING (song_id) WHERE played_at>=? AND played_at<?
-    ORDER BY played_at,plays.id`).all(start.getTime()/1000,end.getTime()/1000);
+  return db.prepare(`SELECT plays.id,plays.song_id,plays.song_name,plays.artist,plays.played_at,plays.ended_at,
+    strftime('%H:%M:%S',played_at,'unixepoch','localtime') AS time,library.album,COALESCE(plays.length_sec,library.duration) AS duration
+    FROM plays LEFT JOIN library USING (song_id) WHERE played_at < ? AND
+    (played_at >= ? OR ended_at > ? OR (ended_at IS NULL AND played_at+length_sec > ?))
+    ORDER BY played_at,plays.id`).all(end.getTime()/1000,...Array(3).fill(start.getTime()/1000));
 }
 function libraryItem(id) {
   return db.prepare('SELECT song_id as id,song_name as name,artist,album,duration FROM library WHERE song_id=?').get(String(id));
@@ -131,7 +138,7 @@ function getLibraryStats() {
 }
 
 module.exports = {
-  getMessages, addMessage, addPlay, getRecentPlays, playsOn, libraryItem,
+  getMessages, addMessage, addPlay, endPlay, getRecentPlays, playsOn, libraryItem,
   getPref, setPref, setNowPlaying, getNowPlaying,
   searchLibrary, getRandomFromLibrary, getLibraryStats,
 };

@@ -45,6 +45,7 @@ app.get('*', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
+require('./src/claude').setSongProvider(radio.now);
 scheduler.init();
 radio.start();          // 电台服务端自主开播，所有收听端共享节目单
 

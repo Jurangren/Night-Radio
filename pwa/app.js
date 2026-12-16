@@ -280,11 +280,11 @@ function renderLyricsFor(track) {
   }
   const version = lyricVersion;
   S.lyricRequested = true;
-  renderLyrics('正在载入歌词…');
+  $('#lyricsLines').replaceChildren();
   loadLines(id)
     .then(lines => {
       if (version !== lyricVersion) return;
-      S.lyric = lines;
+      S.lyric = lines.filter(l=> !/^(纯音乐(请欣赏)?|暂无歌词|无歌词|instrumental)$/i.test(l.text.replace(/[，。！,!.\s]/g,'')));
       renderLyrics();
       syncLyrics();
     })
@@ -300,6 +300,12 @@ function renderLyrics(emptyText) {
   const pane = $('#lyricsLines');
   if (!pane) return;
   $('#lyricType').textContent = S.lyric.some(l=>l.translation) ? '原文 / 中文' : '';
+  const views = $('.views');
+  const empty = !S.lyric.length;
+  if (empty && S.focus === 'paneLyrics') focusPanel('paneLyrics');
+  views.classList.toggle('no-lyrics',empty);
+  $('#paneLyrics').inert = empty;
+  $('#coverBtn').title = empty ? '暂无歌词' : '切换歌词';
   if (!S.lyric.length) {
     pane.innerHTML = `<div class="lyrics-empty"><svg class="ic"><use href="#i-mic"/></svg><span>${esc(emptyText || '这首歌没有歌词')}</span></div>`;
     return;
@@ -333,8 +339,10 @@ function syncLyrics() {
 /* ================= DJ 对话 ================= */
 function bubble(m) {
   const mine = m.role === 'user';
+  const date = new Date((m.created_at || Date.now()/1000)*1000);
+  const time = m.busy ? '' : `<time datetime="${date.toISOString()}" title="${date.toLocaleString('zh-CN')}">${date.toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time>`;
   const avatar = `<button class="avatar" type="button" data-voice="idle" title="朗读这条回复" aria-label="朗读这条回复">${icon('volume-2')}</button>`;
-  return `<div class="bubble${mine ? ' me' : ''}">${mine || m.busy ? '' : avatar}<div class="message">${esc(String(m.content || '').trim())}</div></div>`;
+  return `<div class="bubble${mine ? ' me' : ''}">${mine || m.busy ? '' : avatar}<div class="message-wrap"><div class="message">${esc(String(m.content || '').trim())}</div>${time}</div></div>`;
 }
 
 function renderDj() {
@@ -365,21 +373,23 @@ async function sendChat(text) {
   let readReply = false;
   const input = $('#askInput');
   if (input && input.value.trim() === text) input.value = '';
-  S.messages.push({ role: 'user', content: text });
+  const outgoing = {role:'user',content:text,created_at:Date.now()/1000};
+  S.messages.push(outgoing);
   renderDj();
   try {
     const data = await api('/api/chat', { method: 'POST', body: { message: text } });
     readReply = !!data.say;
     const items = Array.isArray(data.items) ? data.items : [];
-    if (data.say) S.messages.push({ role: 'assistant', content: data.say });
-    else if (items.length) S.messages.push({ role: 'assistant', content: `已经把 ${items.length} 首排进下一轮了。` });
+    outgoing.created_at = data.sentAt || outgoing.created_at;
+    if (data.say) S.messages.push({ role: 'assistant', content: data.say, created_at:data.repliedAt || Date.now()/1000 });
+    else if (items.length) S.messages.push({ role: 'assistant', created_at:Date.now()/1000, content: `已经把 ${items.length} 首排进下一轮了。` });
     if (data.radio) applyState(data.radio);
     const count = data.queued ?? items.length;
     if (data.actions?.length) toast('DJ 已调整电台队列');
     else if (items.length) toast(count ? `已排入 ${count} 首` : '没有新增歌曲');
     await refreshState();
   } catch (e) {
-    S.messages.push({ role: 'assistant', content: `我没听清：${e.message}` });
+    S.messages.push({ role: 'assistant', created_at:Date.now()/1000, content: `我没听清：${e.message}` });
   } finally {
     S.chatBusy = false;
     renderDj();
@@ -392,7 +402,7 @@ async function loadMessages() {
     const rows = await api('/api/messages?limit=40');
     if (!S.chatBusy && !S.messages.length && Array.isArray(rows) && rows.length) {
       S.historyStart = Math.max(0, rows.findLastIndex(m => m.role === 'user'));
-      S.messages = rows.map(r => ({ role: r.role, content: r.content }));
+      S.messages = rows;
     }
   } catch {}
 }
@@ -408,13 +418,17 @@ function applyState(st) {
   if (S.state && st.station === S.state.station && st.seq <= S.state.seq) return;
   if (S.state && (S.state.station !== st.station || S.state.cut !== st.cut)) receiver.retune();
   const changedSay = S.state?.say !== st.say;
+  const introKey = JSON.stringify(st.intro);
   S.state = st;
+  if (introKey !== S.introKey) { S.introKey = introKey; receiver.syncIntro(st); }
+  updatePosition(st);
+  if (favorite.id !== st.track?.id) refreshFavorite();
   if (changedSay && !S.messages.length) renderDj();
   S.stateAt = Date.now();
   S.queued = Array.isArray(st.queue) ? st.queue : [];
   const trackId = st.status === 'playing' && st.track ? String(st.track.id) : '';
-  if (trackId && trackId !== S.lastTrackId) {
-    S.lastTrackId = trackId;
+  if (trackId && st.startedAt !== S.lastTrackId) {
+    S.lastTrackId = st.startedAt;
     scheduleHistoryReload();
     if (S.page === 'timeline' && $('#day').value === localDay()) loadTimeline();
     if (S.page === 'log') loadLog();
@@ -459,6 +473,7 @@ function enter(el, direction = 1) {
 }
 
 function focusPanel(id) {
+  if (id === 'paneLyrics' && S.focus !== id && !S.lyric.length) { toast('当前歌曲没有可显示的歌词'); return; }
   S.focus = id === S.focus ? '' : id;
   for (const el of $$('.views > section')) {
     const full = S.focus === el.id;
@@ -471,7 +486,7 @@ function focusPanel(id) {
   }
   $('.views').classList.toggle('expanded', !!S.focus);
   $('#stage').dataset.focus = S.focus;
-  $('#viewToggle').setAttribute('aria-pressed',String(S.focus === 'paneLyrics'));
+  $('#coverBtn').setAttribute('aria-pressed',String(S.focus === 'paneLyrics'));
   S.lyricAt = -1;
   syncLyrics();
   if (matchMedia('(max-width:799px)').matches && S.focus) $('.views').scrollIntoView({block:'nearest'});
@@ -520,7 +535,7 @@ function openPage(page, fromHash = false) {
 
 function closeDrawer() {
   S.drawOpen = false;
-  $('#drawer').classList.remove('open');
+  $('.head').classList.remove('open');
   $('#btnMenu').setAttribute('aria-expanded', 'false');
 }
 
@@ -724,9 +739,73 @@ function updateMediaSession(track) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.name || '', artist: track.artist || '',
       album: track.album || 'Tender Night Radio',
-      artwork: coverUrl(track) ? [{ src: coverUrl(track), sizes: '320x320', type: 'image/jpeg' }] : [],
+      artwork: coverUrl(track) ? [320, 800].map(size=>({
+        src:coverUrl(track).replace('320y320',`${size}y${size}`),sizes:`${size}x${size}`,
+      })) : [{src:'/assets/icon-512.png',sizes:'512x512',type:'image/png'}],
     });
   } catch {}
+}
+
+function updatePosition(st) {
+  const session = navigator.mediaSession;
+  if (!session?.setPositionState) return;
+  try {
+    if (st.duration > 0) session.setPositionState({duration:st.duration,position:clamp(st.position || 0,0,st.duration),playbackRate:1});
+    else session.setPositionState();
+  } catch { /* A live stream may not expose a seek bar on this OS. */ }
+}
+function bindMedia() {
+  const session = navigator.mediaSession;
+  if (!session) return;
+  const handlers = {
+    play:receiver.connect, pause:receiver.disconnect, stop:receiver.disconnect,
+    previoustrack:()=>editQueue('previous'), nexttrack:()=>editQueue('skip'),
+    seekto:null, seekbackward:null, seekforward:null,
+  };
+  for (const [action,handler] of Object.entries(handlers)) {
+    try { session.setActionHandler(action,handler); } catch { /* optional action */ }
+  }
+}
+
+const favorite = {id:null,seq:0,liked:null,writing:false};
+function showFavorite(liked) {
+  const btn = $('#favorite');
+  favorite.liked = liked;
+  btn.disabled = !favorite.id || favorite.writing;
+  btn.title = liked == null ? '重新读取网易云收藏' : liked ? '取消网易云收藏' : '收藏到网易云';
+  btn.setAttribute('aria-label',btn.title);
+  if (liked == null) btn.removeAttribute('aria-pressed');
+  else btn.setAttribute('aria-pressed',String(liked));
+}
+async function refreshFavorite(write = false) {
+  const id = S.state?.track?.id;
+  if (favorite.id !== id) {
+    favorite.id = id;
+    favorite.writing = false;
+    showFavorite(null);
+  }
+  if (!id || favorite.writing) return;
+  const seq = ++favorite.seq;
+  const target = !favorite.liked;
+  favorite.writing = write;
+  $('#favorite').disabled = write || favorite.liked == null;
+  try {
+    const data = await api(`/api/favorite/${encodeURIComponent(id)}`,write ? {method:'POST',body:{liked:target}} : {});
+    if (seq !== favorite.seq || id !== favorite.id) return;
+    favorite.writing = false;
+    showFavorite(data.liked);
+    if (write) toast(data.liked ? '已收藏到网易云' : '已取消网易云收藏');
+  } catch (err) {
+    if (seq !== favorite.seq || id !== favorite.id) return;
+    favorite.writing = false;
+    showFavorite(null);
+    if (write) toast(err.message);
+  }
+}
+function bindFavorite() {
+  $('#favorite').onclick = ()=>refreshFavorite(favorite.liked != null);
+  setInterval(()=>{ if (!document.hidden) refreshFavorite(); },30000);
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) refreshFavorite(); });
 }
 
 /* ================= 提示 ================= */
@@ -748,7 +827,7 @@ async function editQueue(type,id) {
   try {
     const data = await api('/api/radio/control', {method:'POST',body:{type,id,startedAt:S.state?.startedAt}});
     applyState(data.radio);
-    if (type === 'skip' || type === 'now') toast(`已切至《${data.radio.track?.name}》`);
+    if (type === 'skip' || type === 'now' || type === 'previous') toast(`已切至《${data.radio.track?.name}》`);
     else if (data.queued === 0 && type === 'request') toast('这首歌正在播出');
     else {
       toast(`下一首 · ${data.radio.queue[0]?.name || '已更新'}`);
@@ -758,37 +837,7 @@ async function editQueue(type,id) {
   finally { changingQueue = false; $('#skip').disabled = !S.queued.length; }
 }
 
-function localDay(date = new Date()) {
-  return [date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
-}
-let timelineSeq = 0;
-async function loadTimeline() {
-  const input = $('#day');
-  input.max = localDay();
-  if (!input.value || input.value > input.max) input.value = input.max;
-  const day = input.value, seq = ++timelineSeq;
-  $('#tomorrow').disabled = day === input.max;
-  $('#dayTitle').textContent = day === input.max ? '今天的播出' : `${day.slice(5,7)} 月 ${day.slice(8)} 日`;
-  const list = $('#dayList');
-  const reset = list.dataset.day !== day;
-  if (reset) { list.textContent = '正在读取…'; $('#hours').replaceChildren(); $('#dayCount').textContent = ''; }
-  try {
-    const {plays} = await api('/api/timeline?day='+day);
-    if (seq !== timelineSeq) return;
-    const groups = new Map();
-    for (const row of plays) {
-      const hour = row.time.slice(0,2);
-      if (!groups.has(hour)) groups.set(hour,[]);
-      groups.get(hour).push(row);
-    }
-    $('#dayCount').textContent = `${plays.length} 次播出 · ${new Set(plays.map(row=>row.artist)).size} 位艺人`;
-    $('#hours').innerHTML = [...groups].map(([hour,rows])=>`<button data-hour="${hour}">${hour}:00 <span>${rows.length}</span></button>`).join('');
-    const previous = list.scrollTop;
-    list.innerHTML = [...groups].map(([hour,rows])=>`<section id="hour-${hour}"><h3>${hour}:00</h3><ol>${rows.map(row=>`<li><time>${row.time}</time><div><strong>${esc(row.song_name)}</strong><small>${esc([row.artist,row.album].filter(Boolean).join(' · '))}</small></div></li>`).join('')}</ol></section>`).join('') || '<div class="q-empty">这一天还没有播出记录</div>';
-    list.dataset.day = day;
-    list.scrollTop = reset ? 0 : previous;
-  } catch (e) { if (seq === timelineSeq) list.textContent = '读取失败：'+e.message; }
-}
+const {localDay, loadTimeline, bindTimeline} = createTimeline({$, api, esc});
 
 function bindSleeve() {
   const sleeve = $('#coverBtn');
@@ -797,7 +846,6 @@ function bindSleeve() {
     const r = sleeve.getBoundingClientRect();
     const x = (e.clientX-r.left)/r.width-.5, y = (e.clientY-r.top)/r.height-.5;
     sleeve.style.setProperty('--tilt',`rotateX(${-y*15}deg) rotateY(${x*16}deg)`);
-    sleeve.style.setProperty('--spin',`${x*70+y*130}deg`);
     sleeve.style.setProperty('--light',`${(x+.5)*100}% ${(y+.5)*100}%`);
   });
   sleeve.addEventListener('pointerleave',()=>sleeve.removeAttribute('style'));
@@ -806,36 +854,14 @@ function bindSleeve() {
 /* ================= 事件绑定 ================= */
 function bind() {
   bindSleeve();
-  $('#day').addEventListener('change', loadTimeline);
-  $('#today').onclick = () => { $('#day').value = localDay(); loadTimeline(); };
-  for (const [id,step] of [['yesterday',-1],['tomorrow',1]]) {
-    $('#'+id).onclick = () => {
-      const date = new Date($('#day').value+'T12:00:00');
-      date.setDate(date.getDate()+step);
-      $('#day').value = localDay(date); loadTimeline();
-    };
-  }
-  $('#hours').onclick = e => {
-    const btn = e.target.closest('[data-hour]');
-    if (btn) $('#dayList').scrollTo({top:$('#hour-'+btn.dataset.hour).offsetTop,behavior:motion.matches ? 'instant':'smooth'});
-  };
+  bindTimeline();
   window.addEventListener('resize', updateNav);
   new ResizeObserver(() => { S.lyricAt = -1; syncLyrics(); }).observe($('#lyricsLines'));
-  $('#coverBtn').onclick = $('#viewToggle').onclick = () => focusPanel('paneLyrics');
+  $('#coverBtn').onclick = () => focusPanel('paneLyrics');
   $$('.enlarge').forEach(btn => btn.onclick = () => focusPanel(btn.closest('section').id));
-  $('#fullscreen').hidden = !document.fullscreenEnabled;
-  $('#fullscreen').addEventListener('click', async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch { toast('当前窗口不支持全屏'); }
-  });
-  document.addEventListener('fullscreenchange', () => {
-    const label = document.fullscreenElement ? '退出全屏' : '全屏';
-    $('#fullscreen').title = label;
-    $('#fullscreen').setAttribute('aria-label', label);
-    $('#fullscreen use').setAttribute('href', document.fullscreenElement ? '#i-shrink' : '#i-expand');
-  });
+  bindMedia();
+  bindFavorite();
+  new ResizeObserver(updateNav).observe($('#drawer'));
 
   document.addEventListener('error', e => {
     if (e.target.matches?.('.q-thumb img')) {
@@ -927,12 +953,12 @@ function bind() {
   // 更多菜单
   $('#btnMenu').addEventListener('click', () => {
     S.drawOpen = !S.drawOpen;
-    $('#drawer').classList.toggle('open', S.drawOpen);
+    $('.head').classList.toggle('open', S.drawOpen);
     $('#btnMenu').setAttribute('aria-expanded', String(S.drawOpen));
   });
   document.addEventListener('click', e => {
     if (!e.target.closest('.timer')) receiver.toggleTimer(false);
-    if (!e.target.closest('#btnMenu')) closeDrawer();
+    if (!e.target.closest('.head') || e.target.closest('.nav a')) closeDrawer();
   });
   $$('[data-back]').forEach(b => b.addEventListener('click', () => openPage(null)));
 
@@ -1051,6 +1077,7 @@ function connectWs() {
     if (!m || !m.type) return;
     if (m.type === 'radio' && m.data) applyState(m.data);
     else if (m.type === 'queue' || m.type === 'recommend' || m.type === 'now-playing' || m.type === 'briefing' || m.type === 'suggest') refreshState();
+    else if (m.type === 'favorite' && m.data?.id === S.state?.track?.id) showFavorite(m.data.liked);
     else if (m.type === 'vip-expired') toast('部分歌曲只拿到试听片段，登录网易云可解锁完整版');
   };
   ws.onclose = () => { ws = null; setTimeout(connectWs, wsRetry); wsRetry = Math.min(10000, wsRetry + 1000); };

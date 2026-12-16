@@ -9,7 +9,7 @@ const settings = require('./settings');
 const scheduler = require('./scheduler');
 const covers = require('./covers');
 const radio = require('./radio');
-const { pairLyrics } = require('./lyrics');
+const songContext = require('./song-context');
 const { QueueError } = require('./queue');
 const { resolveNames } = require('./resolve');
 
@@ -158,12 +158,38 @@ router.get('/timeline', (req,res) => {
   const day = String(req.query.day || '');
   const plays = state.playsOn(day);
   if (!plays) return res.status(400).json({ error: '日期无效' });
-  res.json({ day, plays });
+  const [year, month, date] = day.split('-').map(Number);
+  const start = new Date(year, month-1, date).getTime()/1000;
+  const end = new Date(year, month-1, date+1).getTime()/1000;
+  res.json({ day, start, end, liveId:radio.now().playId, now: Math.floor(Date.now()/1000), plays });
+});
+
+router.get('/favorite/:id',async (req,res)=>{
+  const {id} = req.params;
+  if (!/^\d+$/.test(id)) return res.sendStatus(400);
+  try { res.set('Cache-Control','no-store').json({id,liked:await ncm.favorite(id)}); }
+  catch { res.status(502).json({error:'无法读取网易云收藏，请检查登录状态'}); }
+});
+router.post('/favorite/:id',async (req,res)=>{
+  const {id} = req.params, {liked} = req.body;
+  if (typeof liked !== 'boolean' || !/^\d+$/.test(id)) return res.sendStatus(400);
+  if (radio.now().track?.id !== id) return res.status(409).json({ error:'已换歌，请重新确认' });
+  try {
+    const result = {id,liked:await ncm.favorite(id,liked)};
+    global.broadcast?.({type:'favorite',data:result});
+    res.json(result);
+  } catch { res.status(502).json({error:'未能确认网易云收藏状态，请稍后重试'}); }
 });
 
 router.post('/radio/control', async (req,res) => {
   try {
     const { type, id, otherId, position, startedAt } = req.body;
+    if (type === 'previous') {
+      const previous = state.getRecentPlays(20).find(s=>s.song_id!==radio.now().track?.id);
+      if (!previous) throw new QueueError('暂无上一首');
+      const song = state.libraryItem(previous.song_id) || {id:previous.song_id,name:previous.song_name,artist:previous.artist};
+      return res.json(await radio.control([], [song], 'now', startedAt));
+    }
     if (type === 'request') {
       const item = state.libraryItem(id) || state.getRecentPlays(300)
         .find(row => row.song_id === String(id));
@@ -179,6 +205,7 @@ router.post('/radio/control', async (req,res) => {
 router.post('/chat', async (req, res) => {
   const message = String(req.body?.message || '').trim();
   if (!message) return res.status(400).json({ error: 'message 必填' });
+  const sentAt = Math.floor(Date.now()/1000);
   const snapshot = radio.now();
   try {
     let response, items;
@@ -207,8 +234,11 @@ router.post('/chat', async (req, res) => {
     if (response.play?.length && !change.queued && !actions.length) response.say = items.length
       ? '歌曲正在播出或已经排好，不重复添加。' : '没有找到可用音源，队列未变。';
     if (!response.say && actions.length) response.say = '已调整播出顺序。';
-    state.addMessage('user',message);
-    state.addMessage('assistant', response.say || '');
+    const repliedAt = Math.floor(Date.now()/1000);
+    state.addMessage('user',message,sentAt);
+    state.addMessage('assistant', response.say || '',repliedAt);
+    response.sentAt = sentAt;
+    response.repliedAt = repliedAt;
     res.json({ ...response, items, ...change });
   } catch (err) {
     res.status(err instanceof QueueError ? err.status : 500).json({error:err.message});
@@ -297,8 +327,7 @@ router.get('/song-url/:id', async (req, res) => {
 // GET /api/lyrics/:id — 歌词
 router.get('/lyrics/:id', async (req, res) => {
   try {
-    const { lyric, translation } = await ncm.getLyric(req.params.id);
-    res.json({ lyric, translation, lines: pairLyrics(lyric,translation) });
+    res.json(await songContext.lyrics(req.params.id));
   } catch (err) {
     res.status(404).json({ error: err.message });
   }

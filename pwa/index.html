@@ -10,7 +10,7 @@
 <link rel="icon" href="/assets/night.svg">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=14">
+<link rel="stylesheet" href="/style.css?v=15">
 </head>
 <body>
 
@@ -41,13 +41,14 @@
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
   <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v3m6 3 2-2m-8 8 3-4"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
-  <symbol id="i-words" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 14h7"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.5 5.7a5.4 5.4 0 0 0-7.7 0l-.8.9-.8-.9a5.45 5.45 0 0 0-7.7 7.7L12 21l8.5-7.6a5.4 5.4 0 0 0 0-7.7Z"/></symbol>
 
 </svg>
 <canvas id="night" aria-hidden="true"></canvas>
 <header class="head">
-  <a class="brand" href="#/" aria-label="Tender Night Radio 首页"><img src="/assets/night.svg" alt="" width="38" height="38"><span>Tender Night <em>Radio</em></span></a>
-  <nav class="nav" id="drawer" aria-label="主导航">
+  <button type="button" class="icon-btn" id="btnMenu" aria-label="导航与音量" aria-expanded="false" aria-controls="dock"><svg class="ic"><use href="#i-menu"/></svg></button>
+  <div id="dock">
+  <nav class="nav"  <nav class="nav" id="drawer" aria-label="主导航">
     <a href="#/" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>电台</a>
     <a href="#/library"><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg>曲库</a>
     <a href="#/timeline"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>时间轴</a>
@@ -58,15 +59,13 @@
     <button type="button" class="icon-btn" id="muteBtn" aria-label="静音" title="静音"><svg class="ic"><use id="volIcon" href="#i-volume-2"/></svg></button>
     <input type="range" id="volRange" min="0" max="1" step="0.01" value="0.62" aria-label="音量">
     <span id="volVal">62%</span>
-    <button type="button" class="icon-btn" id="fullscreen" aria-label="全屏" title="全屏"><svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg></button>
-    <button type="button" class="icon-btn" id="btnMenu" aria-label="菜单" aria-expanded="false" aria-controls="drawer"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
+  </div>
   </div>
 </header>
 
 <main class="stage" id="stage" data-focus="">
   <section class="player" aria-label="电台接收器">
     <button type="button" class="sleeve" id="coverBtn" aria-label="切换歌词" title="切换歌词">
-      <span class="vinyl" aria-hidden="true"><span></span></span>
       <span class="jacket"><span id="coverFallback" aria-hidden="true"><img src="/assets/night.svg" alt="">Tender Night Radio</span><img id="cover" hidden alt="" draggable="false"></span>
     </button>
     <div class="info">
@@ -80,7 +79,7 @@
       <span id="dur">–:––</span>
     </div>
     <div class="controls">
-      <button type="button" id="viewToggle" class="icon-btn" title="切换歌词" aria-label="切换歌词"><svg class="ic" aria-hidden="true"><use href="#i-words"/></svg></button>
+      <button type="button" id="favorite" class="icon-btn" title="读取网易云收藏" aria-label="读取网易云收藏" disabled><svg class="ic" aria-hidden="true"><use href="#i-heart"/></svg></button>
       <button type="button" id="play" data-link="off" aria-label="连接电台"><span class="waves"></span><svg class="ic" id="playIcon"><use href="#i-radio"/></svg><span id="linkLabel">连接电台</span></button>
       <div class="timer">
         <button type="button" id="sleep" class="icon-btn" aria-expanded="false" aria-controls="sleepOptions" title="定时断开" aria-label="定时断开"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg><span id="remaining"></span></button>
@@ -183,8 +182,17 @@
     </div>
   </header>
   <div class="page-body">
-    <aside><h2 id="dayTitle">全天播出</h2><p id="dayCount"></p><div id="hours" aria-label="跳转至小时"></div></aside>
-    <div id="dayList" class="q-list" tabindex="0"></div>
+    <div class="axis-head"><div><h2 id="dayTitle">全天播出</h2><p id="dayCount"></p></div>
+      <div class="zoom" aria-label="时间范围"><button data-hours="24" aria-pressed="true">全天</button><button data-hours="6">6 小时</button><button data-hours="1">1 小时</button></div>
+    </div>
+    <div class="axis-details"><img id="dayArt" hidden alt=""><div><time id="hoverTime"></time><h2 id="hoverName">移动鼠标查看播出曲目</h2><p id="hoverBy"></p></div></div>
+    <div class="rail-wrap">
+      <div id="rail" tabindex="0" role="slider" aria-label="浏览当天播出时间" aria-valuemin="0" aria-valuemax="86399" aria-valuenow="0">
+        <div id="ticks"></div><div id="segments"></div><div id="cursor"><time></time></div>
+      </div>
+    </div>
+    <div class="scrub-tools"><span id="axisHint">悬停预览 · 点击定位 · 滚轮平移</span><button class="ghost-btn" id="prevSong">上一首</button><button class="ghost-btn" id="nextSong">下一首</button></div>
+    <div id="dayList" aria-label="当天曲目"></div>
   </div>
 </section>
 
@@ -213,7 +221,9 @@
     <div class="card">
       <h3><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>收听偏好</h3>
       <label class="row"><span>对话自动朗读<small>在本机朗读新的 DJ 回复，直播音量自动降低</small></span><input type="checkbox" id="setVoice" role="switch"></label>
-      <label class="row"><span>AI 语音播报<small>在歌曲之间播放 DJ 串场语音</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
+      <label class="row"><span>朗读时降低音乐音量<small>适用于 DJ 串场和聊天朗读，仅本机生效</small></span><input type="checkbox" id="duckEnabled" role="switch"></label>
+      <label class="row"><span>降低幅度<small id="duckAmountLabel"></small></span><input type="range" id="duckAmount" min="0" max="100" step="1"></label>
+      <label class="row"><span>每首歌的 DJ 串场<small>换歌时介绍歌曲背景与选曲理由</small></span><input type="checkbox" id="setSpeak" role="switch" checked></label>
       <label class="row"><span>自动续播<small>队列不足时，让 DJ 自动补充歌曲</small></span><input type="checkbox" id="setAuto" role="switch" checked></label>
       <div class="row static"><span>音量<small id="setVolVal">62</small></span><input type="range" id="setVol" min="0" max="100" step="1" value="62"></div>
     </div>
@@ -311,8 +321,9 @@
 </section>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="/landscape.js?v=14"></script>
-<script src="/receiver.js?v=14"></script>
-<script src="/app.js?v=14"></script>
+<script src="/landscape.js?v=15"></script>
+<script src="/receiver.js?v=15"></script>
+<script src="/timeline.js?v=15"></script>
+<script src="/app.js?v=15"></script>
 </body>
 </html>

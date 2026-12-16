@@ -62,8 +62,23 @@ async function getSongUrl(songId, level = 'lossless') {
 }
 
 async function getLyric(songId) {
-  const { data } = await axios.get(`${BASE}/lyric`, { params: { id: songId } });
+  const { data } = await axios.get(`${BASE}/lyric`, { timeout:5000, params: { id: songId } });
   return { lyric: data.lrc?.lyric || '', translation: data.tlyric?.lyric || '' };
+}
+
+async function favorite(id, liked) {
+  if (typeof liked === 'boolean') {
+    const result = await axios.post(`${BASE}/song/like`,{id,liked},{timeout:10000});
+    if (!result.data.ok) throw new Error('未能更新网易云收藏');
+  }
+  for (let i=0; i<3; i++) {
+    if (i) await new Promise(resolve=>setTimeout(resolve,500*i));
+    const {data} = await axios.get(`${BASE}/user/likelist`,{timeout:6000});
+    if (data.code !== 200 || !Array.isArray(data.ids)) throw new Error('未能获取网易云收藏');
+    const actual = data.ids.some(song=>String(song)===String(id));
+    if (liked === undefined || actual === liked) return actual;
+  }
+  throw new Error('网易云尚未同步收藏');
 }
 
 async function getRecommend() {
@@ -78,4 +93,4 @@ async function getRecommend() {
   }));
 }
 
-module.exports = { search, getSongUrl, getLyric, getRecommend, lookupLocal };
+module.exports = { search, getSongUrl, getLyric, getRecommend, lookupLocal, favorite };

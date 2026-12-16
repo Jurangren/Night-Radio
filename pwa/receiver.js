@@ -5,9 +5,42 @@ function createReceiver({ $, api, ls, toast, volume }) {
   let state = 'off', generation = 0, retry, ramp, until = 0;
   let level = 0, duck = 1, voice = null, automatic = ls.get('chatVoice', true);
 
+  let duckTimer, ducking = false, introAudio = null, intro = null, lastIntro = '', speech = null;
+  let enabled = ls.get('duckEnabled',true);
+  let amount = Math.min(100,Math.max(0,Number(ls.get('duckAmount',80))));
+  function duckTo(talking) {
+    ducking = talking;
+    const target = enabled && talking ? 1-amount/100 : 1;
+    const from = duck, start = performance.now(), duration = target<from ? 460 : 940;
+    clearInterval(duckTimer);
+    if (from === target) return;
+    duckTimer = setInterval(()=>{
+      const t = Math.min(1,(performance.now()-start)/duration);
+      duck = from+(target-from)*(1-Math.cos(t*Math.PI))/2;
+      if (t === 1) { duck = target; clearInterval(duckTimer); }
+      mix();
+    },20);
+  }
+  function showDucking() {
+    $('#duckEnabled').checked = enabled;
+    $('#duckAmount').disabled = !enabled;
+    $('#duckAmount').value = amount;
+    $('#duckAmount').style?.setProperty('--music-progress',`${amount}%`);
+    $('#duckAmountLabel').textContent = enabled ? `降低 ${amount}% · 保留 ${100-amount}%` : '保持音乐原音量';
+    duckTo(ducking);
+  }
+  $('#duckAmount').addEventListener('input',e=>{
+    amount = Number(e.target.value); ls.set('duckAmount',amount); showDucking();
+  });
+  $('#duckEnabled').addEventListener('change',e=>{
+    enabled = e.target.checked; ls.set('duckEnabled',enabled); showDucking();
+  });
+  showDucking();
+
   function mix() {
     stream.volume = volume() * level * duck;
     if (voice) voice.audio.volume = volume();
+    if (introAudio) introAudio.volume = volume() * level;
   }
   function fade(to, duration, done) {
     clearInterval(ramp);
@@ -21,6 +54,9 @@ function createReceiver({ $, api, ls, toast, volume }) {
   }
   function change(next) {
     state = next;
+    if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+      navigator.mediaSession.playbackState = next === 'on' ? 'playing' : 'paused';
+    }
     const btn = $('#play');
     const [label,status,icon] = {
       off:['连接电台','FM 108.0 · 未连接','radio'],
@@ -60,6 +96,7 @@ function createReceiver({ $, api, ls, toast, volume }) {
     updateTimer();
     change('leaving');
     fade(0,650,() => {
+      stopIntro();
       stream.pause();
       stream.removeAttribute('src');
       stream.load();
@@ -81,6 +118,7 @@ function createReceiver({ $, api, ls, toast, volume }) {
     clearTimeout(retry);
     change('on');
     fade(1,850);
+    playIntro();
   });
   stream.addEventListener('waiting', () => { if (state === 'on') change('tuning'); });
   stream.addEventListener('error',reconnect);
@@ -134,6 +172,50 @@ function createReceiver({ $, api, ls, toast, volume }) {
   document.addEventListener('visibilitychange',updateTimer);
   setInterval(updateTimer,1000);
 
+  // The station shares one synthesized introduction; mix it here for per-listener ducking.
+  function stopIntro() {
+    if (!introAudio && !speech) return;
+    if (introAudio) {
+      const a = introAudio; introAudio = null;
+      a.onended = a.onerror = a.onplaying = null;
+      a.pause(); a.removeAttribute('src'); a.load();
+    }
+    if (speech) { speech = null; speechSynthesis.cancel(); }
+    if (!voice) duckTo(false);
+  }
+  function browserVoice(text) {
+    if (!('speechSynthesis' in window)) { toast('本次 DJ 语音暂不可用'); return; }
+    const utterance = speech = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'zh-CN'; utterance.volume = volume();
+    utterance.onstart = () => { if (speech === utterance) duckTo(true); };
+    utterance.onend = utterance.onerror = () => {
+      if (speech === utterance) { speech = null; duckTo(false); }
+    };
+    speechSynthesis.speak(utterance);
+  }
+  function playIntro() {
+    if (!intro || intro.key === lastIntro || voice || state !== 'on' || Date.now()>intro.expires) return;
+    lastIntro = intro.key;
+    const {url,text} = intro;
+    if (!url) return browserVoice(text);
+    const a = introAudio = new Audio();
+    a.onplaying = () => { if (a===introAudio) duckTo(true); };
+    a.onended = () => { if (a===introAudio) stopIntro(); };
+    a.onerror = () => {
+      if (a!==introAudio) return;
+      stopIntro(); browserVoice(text);
+    };
+    a.src = url; mix();
+    a.play().catch(()=>{if (a===introAudio) a.onerror();});
+  }
+  function syncIntro(st) {
+    const key = `${st.station}:${st.startedAt}:${st.track?.id}`;
+    if (intro?.key !== key || !st.intro) stopIntro();
+    const age = st.serverTime - Math.max(st.startedAt, st.intro?.readyAt || 0);
+    intro = st.intro ? {...st.intro,key,expires:Date.now()+30000-age} : null;
+    playIntro();
+  }
+
   // Read replies privately, not over the broadcast. Invalidate late synthesis on stop/replay.
   function auto(value) {
     automatic = value;
@@ -156,10 +238,12 @@ function createReceiver({ $, api, ls, toast, volume }) {
     voice = null;
     old.controller.abort();
     old.audio.pause(); old.audio.removeAttribute('src'); old.audio.load();
-    mark(old.btn,'idle'); duck = 1; mix();
+    mark(old.btn,'idle'); duckTo(false);
+    if (intro) queueMicrotask(playIntro);
   }
   async function speak(btn, isAuto = false) {
     if (!btn || (isAuto && !automatic)) return;
+    stopIntro();
     const same = voice?.btn === btn;
     stopVoice();
     if (same) return;
@@ -184,7 +268,7 @@ function createReceiver({ $, api, ls, toast, volume }) {
     }
     audio.onplaying = () => {
       if (voice !== entry) return;
-      duck = .2; mix(); mark(btn,'speaking');
+      duckTo(true); mark(btn,'speaking');
     };
     audio.onended = next;
     audio.onerror = fail;
@@ -197,5 +281,8 @@ function createReceiver({ $, api, ls, toast, volume }) {
     if (btn) speak(btn);
   });
   auto(automatic);
-  return { mix, toggle, toggleTimer, speak, stopVoice, retune() { if (state === 'on' || state === 'tuning') connect(); } };
+  return { mix, toggle, toggleTimer, speak, stopVoice, syncIntro,
+    connect() { if (state==='off' || state==='leaving') connect(); },
+    disconnect() { if (state!=='off' && state!=='leaving') disconnect(); },
+    retune() { if (state === 'on' || state === 'tuning') connect(); } };
 }
