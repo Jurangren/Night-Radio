@@ -14,3 +14,8 @@ desktop/.build-cache/
 desktop/AppIcon.icns
 desktop/icon-1024.png
 runtime.json
+.env.*
+!.env.example
+*.db-*
+*.bundle
+docs/screenshots/

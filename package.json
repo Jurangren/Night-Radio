@@ -1,7 +1,7 @@
 {
-  "name": "tim-radio",
+  "name": "kazusa-night-radio",
   "version": "2.0.0",
-  "description": "Tender Night Radio — a private AI radio station. Signal 2.0 broadcast console.",
+  "description": "Kazusa Night Radio — a personal AI music radio built on Tender Night Radio.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
