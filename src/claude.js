@@ -119,7 +119,11 @@ function buildLibraryContext() {
 async function getWeatherContext() {
   try {
     const w = await weather.getCurrent();
-    return `\n## 当前天气（${w.city}）\n${w.description}，气温 ${w.temp}°C（体感 ${w.feels_like}°C），湿度 ${w.humidity}%，风速 ${w.wind}m/s\n`;
+    const parts = [w.description, `气温 ${w.temp}°C`];
+    if (w.feels_like != null) parts.push(`体感 ${w.feels_like}°C`);
+    if (w.humidity != null) parts.push(`湿度 ${w.humidity}%`);
+    if (w.wind != null) parts.push(`风速 ${w.wind}m/s`);
+    return `\n## 当前天气（${w.city}）\n${parts.join('，')}。\n`;
   } catch {
     return '';
   }

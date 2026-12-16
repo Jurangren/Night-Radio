@@ -192,7 +192,8 @@ OPENAI_TTS_API_KEY=...
 OPENAI_TTS_MODEL=gpt-4o-mini-tts
 OPENAI_TTS_VOICE=alloy
 OPENWEATHER_API_KEY=...
-OPENWEATHER_CITY=Foshan
+# 广东惠州在没有 OpenWeather 密钥时使用中央气象台的惠州实况。
+OPENWEATHER_CITY=Huizhou,CN
 OPENWEATHER_LANG=zh_cn
 ```
 

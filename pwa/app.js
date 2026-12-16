@@ -79,28 +79,61 @@ function coverUrl(item) {
   return item.cover || (S.covers.get(String(item.id))?.cover) || '';
 }
 
+// Keep the last decoded artwork in place until its replacement can be painted.
+let coverGeneration = 0, fallbackTimer;
+function revealCover(image) {
+  const current = $('#cover');
+  const jacket = current.parentElement;
+  const animate = !motion.matches && jacket.offsetWidth && !current.hidden;
+  jacket.querySelector('.cover-exit')?.remove();
+  if (!animate) {
+    current.replaceWith(image);
+  } else {
+    current.removeAttribute('id');
+    current.className = 'cover-exit';
+    current.after(image);
+    current.onanimationend = () => current.remove();
+    image.className = 'cover-enter';
+    const sheen = $('.cover-sheen',jacket);
+    sheen.animate([
+      {transform:'translateX(-95%)',opacity:0},
+      {opacity:.6,offset:.35},
+      {transform:'translateX(95%)',opacity:0},
+    ], {duration:980,easing:'cubic-bezier(.22,.61,.36,1)'});
+  }
+}
+async function loadCover(url, version) {
+  clearTimeout(fallbackTimer);
+  const fallback = () => {
+    if (version !== coverGeneration) return;
+    const empty = new Image();
+    empty.id='cover'; empty.alt=''; empty.hidden=true;
+    revealCover(empty);
+  };
+  if (!url) {
+    fallbackTimer = setTimeout(fallback,2400);
+    return;
+  }
+  if ($('#cover').dataset.art === url) return;
+  const image = new Image();
+  image.id='cover'; image.alt=''; image.draggable=false; image.dataset.art=url;
+  const large = url.replace('?param=320y320','?param=800y800');
+  for (const src of new Set([large,url])) {
+    image.src = src;
+    try { await image.decode(); }
+    catch { if (version !== coverGeneration) return; continue; }
+    if (version === coverGeneration) revealCover(image);
+    return;
+  }
+  fallback();
+}
 function paintCover() {
   const track = S.state?.track;
   const url = coverUrl(track);
-  const cover = $('#cover');
-  if (url && cover.dataset.art !== url) {
-    cover.dataset.art = url;
-    cover.hidden = true;
-    cover.onload = () => { cover.hidden = false; };
-    cover.onerror = () => {
-      if (cover.getAttribute('src') !== url) cover.src = url;
-      else cover.hidden = true;
-    };
-    cover.src = url.replace('?param=320y320', '?param=800y800');
-  } else if (!url && cover.dataset.art) {
-    delete cover.dataset.art;
-    cover.onload = cover.onerror = null;
-    cover.hidden = true;
-    cover.removeAttribute('src');
-  }
   const media = JSON.stringify([track?.id, url]);
   if (media !== S.mediaFor) {
     S.mediaFor = media;
+    loadCover(url, ++coverGeneration);
     updateMediaSession(track);
   }
 }
@@ -478,6 +511,12 @@ function applyState(st) {
   S.queued = Array.isArray(st.queue) ? st.queue : [];
   const trackId = st.status === 'playing' && st.track ? String(st.track.id) : '';
   if (trackId && st.startedAt !== S.lastTrackId) {
+    if (S.lastTrackId && !motion.matches) {
+      for (const [i,el] of [$('#title'),$('#artist')].entries()) {
+        el.animate([{opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'none'}],
+          {duration:460,delay:i*65,fill:'backwards',easing:'ease-out'});
+      }
+    }
     S.lastTrackId = st.startedAt;
     scheduleHistoryReload();
     if (S.page === 'timeline' && $('#day').value === localDay()) loadTimeline();
