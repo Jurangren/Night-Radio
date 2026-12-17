@@ -255,6 +255,9 @@ function createTimeline({ $, api, esc }) {
         if (hoverTime!==null) neighbors(hoverTime);
       },95);
     };
+    rail.onpointerup=e=>{
+      if(e.pointerType==='touch' && songs.length) pin(at(e));
+    };
     rail.onpointerleave=()=>{hoverTime=null;select(selected);};
     rail.onclick=e=>pin(at(e));
     rail.addEventListener('wheel',e=>{

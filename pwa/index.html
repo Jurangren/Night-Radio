@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#090e20">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -10,7 +10,8 @@
 <link rel="icon" href="/assets/night.svg">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/assets/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=25">
+<link rel="stylesheet" href="/style.css?v=26">
+<link id="phoneStyle" rel="stylesheet" href="/mobile.css?v=26" media="(max-width:799px), (pointer:coarse) and (max-width:1000px) and (max-height:520px)">
 </head>
 <body>
 
@@ -40,12 +41,13 @@
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
   <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v3m6 3 2-2m-8 8 3-4"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a9 9 0 0 1-9.5 9 9.7 9.7 0 0 1-4.1-1L3 21l1.5-4.7A9 9 0 1 1 21 11.5Z"/><path d="M8 12v-1m4 3V9m4 3v-1"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.5 5.7a5.4 5.4 0 0 0-7.7 0l-.8.9-.8-.9a5.45 5.45 0 0 0-7.7 7.7L12 21l8.5-7.6a5.4 5.4 0 0 0 0-7.7Z"/></symbol>
 
 </svg>
 <canvas id="night" aria-hidden="true"></canvas>
 <header class="head">
-  <button type="button" id="edgeGrip" aria-label="导航与音量" aria-expanded="false" aria-controls="dock"></button>
+  <button type="button" id="edgeGrip" aria-label="导航与音量" aria-expanded="false" aria-controls="dock"><svg class="ic phone-only" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
   <div id="dock">
   <nav class="nav" id="drawer" aria-label="主导航">
     <a href="#/" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg>电台</a>
@@ -64,9 +66,14 @@
 
 <main class="stage" id="stage" data-focus="">
   <section class="player" aria-label="电台接收器">
-    <button type="button" class="sleeve" id="coverBtn" aria-label="切换歌词" title="切换歌词">
-      <span class="jacket"><span id="coverFallback" aria-hidden="true"><img src="/assets/night.svg" alt="">Tender Night Radio</span><img id="cover" hidden alt="" draggable="false"><span class="cover-sheen" aria-hidden="true"></span></span>
-    </button>
+    <div class="phone-only frequency"><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>FM 108.0</div>
+    <button class="phone-only icon-btn" id="backToPlayer" aria-label="返回播放器"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+    <div class="cover-space">
+      <span class="phone-only starlight" aria-hidden="true"></span>
+      <button type="button" class="sleeve" id="coverBtn" aria-label="切换歌词" title="切换歌词">
+        <span class="jacket"><span id="coverFallback" aria-hidden="true"><img src="/assets/night.svg" alt="">Tender Night Radio</span><img id="cover" hidden alt="" draggable="false"><span class="cover-sheen" aria-hidden="true"></span></span>
+      </button>
+    </div>
     <div class="info">
       <div class="signal"><span id="infoBars" class="bars" hidden><i></i><i></i><i></i><i></i></span><span id="context">FM 108.0</span></div>
       <h1 id="title">正在调频</h1>
@@ -83,6 +90,8 @@
     </div>
     <div class="controls">
       <button type="button" id="favorite" class="icon-btn" title="读取网易云收藏" aria-label="读取网易云收藏" disabled><svg class="ic" aria-hidden="true"><use href="#i-heart"/></svg></button>
+      <button type="button" class="phone-only icon-btn" id="prevTrack" aria-label="切到上一首，所有听众同步切换"><svg class="ic"><use href="#i-skip"/></svg></button>
+      <button type="button" class="phone-only icon-btn" id="nextTrack" aria-label="切到下一首，所有听众同步切换"><svg class="ic"><use href="#i-skip"/></svg></button>
       <button type="button" id="play" data-link="off" aria-label="连接电台"><span class="waves"></span><svg class="ic" id="playIcon"><use href="#i-radio"/></svg><span id="linkLabel">连接电台</span></button>
       <div class="timer">
         <button type="button" id="sleep" class="icon-btn" aria-expanded="false" aria-controls="sleepOptions" title="定时断开" aria-label="定时断开"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg><span id="remaining"></span></button>
@@ -100,6 +109,11 @@
     <div id="order" role="status"></div>
   </section>
 
+  <nav class="phone-only" id="panelNav" aria-label="收听面板">
+    <button type="button" aria-controls="paneLyrics" aria-expanded="false"><svg class="ic"><use href="#i-mic"/></svg>歌词</button>
+    <button type="button" aria-controls="paneDj" aria-expanded="false"><svg class="ic"><use href="#i-chat"/></svg>对话</button>
+    <button type="button" aria-controls="paneQueue" aria-expanded="false"><svg class="ic"><use href="#i-list-music"/></svg>队列</button>
+  </nav>
   <section class="views" aria-label="电台内容">
     <section class="queue" id="paneQueue">
       <header class="panel-head"><h2><svg class="ic" aria-hidden="true"><use href="#i-list-music"/></svg>播放列表</h2>
@@ -224,6 +238,10 @@
     <span class="page-title"><svg class="ic"><use href="#i-history"/></svg>播出记录</span>
     <button type="button" class="icon-btn" id="logRefresh" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
   </header>
+  <div class="phone-only" id="logTabs" role="group" aria-label="记录类型">
+    <button type="button" aria-controls="logList" aria-pressed="true">播出历史</button>
+    <button type="button" aria-controls="chatLog" aria-pressed="false">对话记录</button>
+  </div>
   <div class="page-body">
     <h3 class="col-title">播出历史</h3>
     <ol class="q-list page-list" id="logList"></ol>
@@ -348,6 +366,7 @@
   <form id="promptForm">
     <header><h2 id="promptHeading">DJ 提示词</h2><button type="button" id="closePrompts" class="icon-btn" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
     <div class="prompt-content">
+      <select class="phone-only" id="phonePrompt" aria-label="选择提示词类型"></select>
       <nav id="promptTypes" aria-label="提示词类型"></nav>
       <div class="prompt-editor">
         <label for="promptText" id="promptName"></label>
@@ -364,9 +383,9 @@
   </form>
 </dialog>
 <div class="toast" id="toast" role="status"></div>
-<script src="/landscape.js?v=25"></script>
-<script src="/receiver.js?v=25"></script>
-<script src="/timeline.js?v=25"></script>
-<script src="/app.js?v=25"></script>
+<script src="/landscape.js?v=26"></script>
+<script src="/receiver.js?v=26"></script>
+<script src="/timeline.js?v=26"></script>
+<script src="/app.js?v=26"></script>
 </body>
 </html>

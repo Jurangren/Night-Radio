@@ -261,7 +261,7 @@ function renderQueue() {
   const isHist = S.qtab === 'history';
   const queue = Array.isArray(S.queued) ? S.queued : [];
   const source = isHist ? S.history : [ ...(st.track ? [{...st.track,startedAt:st.startedAt,duration:st.duration || st.track.duration}] : []), ...queue ];
-  $('#skip').disabled = !queue.length || changingQueue;
+  $('#nextTrack').disabled = $('#skip').disabled = !queue.length || changingQueue;
   const hint = st.preloaded === queue[0]?.id && queue.length ? '下一首已就绪' : '点选歌曲，设为下一首';
   if ($('#queueHint').textContent !== hint) $('#queueHint').textContent = hint;
   const q = S.qfilter.trim().toLowerCase();
@@ -368,9 +368,10 @@ function renderLyrics(emptyText) {
   $('#lyricType').textContent = S.lyric.some(l=>l.translation) ? '原文 / 中文' : '';
   const views = $('.views');
   const empty = !S.lyric.length;
-  if (empty && S.focus === 'paneLyrics') focusPanel('paneLyrics');
+  if (empty && S.focus === 'paneLyrics') focusPanel(phone.matches ? 'paneDj' : 'paneLyrics');
   views.classList.toggle('no-lyrics',empty);
   $('#paneLyrics').inert = empty;
+  $('#panelNav [aria-controls="paneLyrics"]').hidden = empty;
   $('#coverBtn').title = empty ? '暂无歌词' : '切换歌词';
   if (!S.lyric.length) {
     pane.innerHTML = `<div class="lyrics-empty"><svg class="ic"><use href="#i-mic"/></svg><span>${esc(emptyText || '这首歌没有歌词')}</span></div>`;
@@ -561,6 +562,7 @@ async function loadHistory() {
 
 /* ================= 视图切换 ================= */
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const phone = matchMedia($('#phoneStyle').media);
 function enter(el, direction = 1) {
   if (motion.matches || !el.animate) return;
   el.animate([{opacity:0,transform:`translateY(9px) translateX(${direction*16}px)`},{opacity:1,transform:'none'}],
@@ -569,6 +571,7 @@ function enter(el, direction = 1) {
 
 function focusPanel(id) {
   if (id === 'paneLyrics' && S.focus !== id && !S.lyric.length) { toast('当前歌曲没有可显示的歌词'); return; }
+  const oldFocus=S.focus;
   S.focus = id === S.focus ? '' : id;
   for (const el of $$('.views > section')) {
     const full = S.focus === el.id;
@@ -579,14 +582,30 @@ function focusPanel(id) {
     btn.title = full ? '返回总览' : btn.dataset.expandLabel;
     btn.setAttribute('aria-expanded',String(full));
     btn.setAttribute('aria-label',btn.title);
-    if (full) enter(el);
+    if (full) {
+      const order=['paneLyrics','paneDj','paneQueue'];
+      enter(el,phone.matches ? Math.sign(order.indexOf(id)-order.indexOf(oldFocus)) : 1);
+    }
   }
   $('.views').classList.toggle('expanded', !!S.focus);
   $('#stage').dataset.focus = S.focus;
   $('#coverBtn').setAttribute('aria-pressed',String(S.focus === 'paneLyrics'));
   S.lyricAt = -1;
   syncLyrics();
-  if (matchMedia('(max-width:799px)').matches && S.focus) $('.views').scrollIntoView({block:'nearest'});
+  if (phone.matches) syncPhonePanel();
+}
+
+function syncPhonePanel() {
+  receiver.toggleTimer(false);
+  closeDrawer();
+  for (const b of $$('#panelNav button')) {
+    b.setAttribute('aria-expanded',String(b.getAttribute('aria-controls') === S.focus));
+  }
+  if (S.focus === 'paneDj' && !S.readingHistory) {
+    const log = $('#djLog');
+    log.scrollTop = log.scrollHeight;
+  }
+  if (!S.focus && !motion.matches) enter($('.player'));
 }
 
 function updateNav() {
@@ -601,6 +620,7 @@ function openPage(page, fromHash = false) {
   page = page || null;
   const old = S.page;
   S.page = page;
+  if (phone.matches && page && S.focus) focusPanel(S.focus);
   receiver.toggleTimer(false);
   for (const p of ['Library', 'Timeline', 'Log', 'Settings']) {
     const el = $(`#page${p}`);
@@ -638,6 +658,9 @@ function closeDrawer() {
 
 /* ================= 曲库 ================= */
 async function loadLibrary(reset) {
+  for (const chip of $$('#artistChips button')) {
+    chip.setAttribute('aria-pressed',String(S.lib.query === chip.dataset.artist));
+  }
   if (reset) { S.lib.offset = 0; S.lib.songs = []; S.lib.total = 0; S.lib.loaded = false; }
   else if (S.lib.loading) return;
   const seq = ++S.lib.seq;           // 新请求总是覆盖旧请求（搜索时不会被慢请求卡住）
@@ -727,12 +750,14 @@ function bindPrompts() {
   function choose(id) {
     current = entries.find(row=>row.id===id);
     $('#promptName').textContent = current.name;
+    $('#phonePrompt').value = id;
     text.value = current.text;
     const rules = $('#promptVoiceRules');
     const preview = previewRules(current);
     rules.hidden = !preview;
     $('#promptVoiceText').textContent = preview;
     $('#promptVoiceText').scrollTop = 0;
+    $('.prompt-editor').scrollTop = 0;
     $('#promptVoiceEdit').hidden = current.id === 'bilingual';
     status.textContent = current.text === current.defaultText ? '使用默认提示词' : '使用自定义提示词';
     for (const btn of types.children) {
@@ -748,6 +773,7 @@ function bindPrompts() {
       await settingsQueue;
       entries = await api('/api/prompts');
       if (entries[0].voiceRules === undefined) S.settings = await api('/api/settings');
+      $('#phonePrompt').replaceChildren(...entries.map(row=>new Option(row.name,row.id)));
       types.innerHTML = entries.map(row=>`<button type="button" data-type="${esc(row.id)}">${esc(row.name)}</button>`).join('');
       choose(entries[0].id);
       dialog.showModal();
@@ -760,6 +786,10 @@ function bindPrompts() {
       $('[data-type="bilingual"]',types).scrollIntoView({block:'nearest',inline:'nearest'});
       text.focus();
     }
+  };
+  $('#phonePrompt').onchange = e=>{
+    if (!busy && discard()) choose(e.target.value);
+    else e.target.value = current.id;
   };
   types.onclick = e=>{
     const id = e.target.closest('[data-type]')?.dataset.type;
@@ -776,13 +806,13 @@ function bindPrompts() {
   $('#promptForm').onsubmit = async e=>{
     e.preventDefault();
     if (busy) return;
-    busy = submit.disabled = text.readOnly = true;
+    busy = $('#phonePrompt').disabled = submit.disabled = text.readOnly = true;
     try {
       entries = await api('/api/prompts/'+current.id,{method:'PUT',body:{text:text.value}});
       choose(current.id);
       status.textContent = '已保存，下次生成时生效';
     } catch (error) { status.textContent = '保存失败：'+error.message; }
-    finally { busy = submit.disabled = text.readOnly = false; }
+    finally { busy = $('#phonePrompt').disabled = submit.disabled = text.readOnly = false; }
   };
 }
 
@@ -924,7 +954,7 @@ async function loadStats() {
     const chips = $('#artistChips');
     if (chips) {
       chips.innerHTML = (S.stats.topArtists || []).slice(0, 12)
-        .map(a => `<button type="button" data-artist="${esc(a.artist)}">${esc(a.artist)}<em>${a.cnt}</em></button>`).join('');
+        .map(a => `<button type="button" aria-pressed="${S.lib.query === a.artist}" data-artist="${esc(a.artist)}">${esc(a.artist)}<em>${a.cnt}</em></button>`).join('');
     }
     $('#setLib').textContent = S.stats.total.toLocaleString();
     $('#setPlays').textContent = S.stats.plays.toLocaleString();
@@ -1022,7 +1052,7 @@ let changingQueue = false;
 async function editQueue(type,id) {
   if (changingQueue) return;
   changingQueue = true;
-  $('#skip').disabled = true;
+  $('#nextTrack').disabled = $('#prevTrack').disabled = $('#skip').disabled = true;
   try {
     const data = await api('/api/radio/control', {method:'POST',body:{type,id,startedAt:S.state?.startedAt}});
     applyState(data.radio);
@@ -1033,7 +1063,7 @@ async function editQueue(type,id) {
       if (S.qtab === 'queue' && !S.qfilter) $('#qList').scrollTop = 0;
     }
   } catch (e) { toast(e.message); refreshState(); }
-  finally { changingQueue = false; $('#skip').disabled = !S.queued.length; }
+  finally { changingQueue = false; $('#prevTrack').disabled = false; $('#nextTrack').disabled = $('#skip').disabled = !S.queued.length; }
 }
 
 const {localDay, loadTimeline, bindTimeline} = createTimeline({$, api, esc});
@@ -1065,8 +1095,74 @@ function bindSleeve() {
   window.addEventListener('blur',reset);
 }
 
+// One audio receiver and one copy of each panel on both layouts.
+function bindPhone() {
+  const trigger = $('#edgeGrip');
+  function layout() {
+    trigger.setAttribute('aria-label', phone.matches ? '调节总音量' : '导航与音量');
+    if (phone.matches) syncPhonePanel();
+    else closeDrawer();
+    keyboardSize();
+  }
+  function keyboardSize() {
+    const viewport = window.visualViewport;
+    const editing = phone.matches && document.activeElement?.matches('input:not([type=range],[type=checkbox]),textarea');
+    const keyboard = editing && viewport && viewport.scale === 1 &&
+      (viewport.height < window.innerHeight-90 || viewport.height < 525);
+    const root = document.documentElement;
+    const changed = root.classList.contains('typing') !== !!keyboard;
+    root.classList.toggle('typing', !!keyboard);
+    if (keyboard) root.style.setProperty('--visible-h',`${viewport.height}px`);
+    else root.style.removeProperty('--visible-h');
+    if (changed && S.focus === 'paneDj' && !S.readingHistory) {
+      requestAnimationFrame(()=>{ const log=$('#djLog'); log.scrollTop=log.scrollHeight; });
+    }
+  }
+  window.visualViewport?.addEventListener('resize',keyboardSize);
+  document.addEventListener('focusin',keyboardSize);
+  document.addEventListener('focusout',()=>requestAnimationFrame(keyboardSize));
+  phone.addEventListener('change',layout);
+  layout();
+  $('#panelNav').onclick = e=>{
+    const button = e.target.closest('button');
+    if (button) focusPanel(button.getAttribute('aria-controls'));
+  };
+  $('#backToPlayer').onclick = ()=>focusPanel(S.focus);
+  // Leave vertical scrolling, text input and the mood strip to the browser.
+  let swipe;
+  const views = $('.views');
+  views.addEventListener('pointerdown',e=>{
+    swipe = phone.matches && e.isPrimary && e.pointerType === 'touch' &&
+      e.target.closest('#lyricsLines,#qList,#djLog') && {x:e.clientX,y:e.clientY,id:e.pointerId};
+  });
+  views.addEventListener('pointercancel',()=>{swipe=null;});
+  views.addEventListener('pointerup',e=>{
+    const start=swipe;
+    swipe=null;
+    if (!start || start.id!==e.pointerId || !phone.matches) return;
+    const dx = e.clientX-start.x;
+    if (Math.abs(dx)<65 || Math.abs(dx)<Math.abs(e.clientY-start.y)*1.6) return;
+    const panels=$$('#panelNav button:not([hidden])').map(b=>b.getAttribute('aria-controls'));
+    const next=panels[panels.indexOf(S.focus)+Math.sign(-dx)];
+    if (next) focusPanel(next);
+  });
+  $('.nav a[href="#/"]').addEventListener('click',()=>{
+    if (phone.matches && S.focus) focusPanel(S.focus);
+  });
+  $('#prevTrack').onclick=()=>editQueue('previous');
+  $('#nextTrack').onclick=()=>editQueue('skip');
+  $('#logTabs').onclick=e=>{
+    const b=e.target.closest('button');
+    if(!b) return;
+    for(const el of $$('#logTabs button')) el.setAttribute('aria-pressed',String(el===b));
+    const log=$('#'+b.getAttribute('aria-controls'));
+    enter(log,log.id==='chatLog'?1:-1);
+  };
+}
+
 /* ================= 事件绑定 ================= */
 function bind() {
+  bindPhone();
   bindSleeve();
   bindTimeline();
   bindPrompts();
@@ -1155,7 +1251,9 @@ function bind() {
     $('#setVol').value = pct;
     paintRange($('#setVol'));
     const svv = $('#setVolVal'); if (svv) svv.textContent = `${pct}%`;
-    $('#volIcon').setAttribute('href', S.volume === 0 ? '#i-volume-x' : '#i-volume-2');
+    const volumeIcon = S.volume === 0 ? '#i-volume-x' : '#i-volume-2';
+    $('#volIcon').setAttribute('href', volumeIcon);
+    $('#edgeGrip use').setAttribute('href', volumeIcon);
     $('#muteBtn').title = S.volume === 0 ? '取消静音' : '静音';
     $('#muteBtn').setAttribute('aria-label', $('#muteBtn').title);
   };
@@ -1180,9 +1278,10 @@ function bind() {
     if (S.volume > 0) { S.lastVol = S.volume; setVol(0); } else setVol(S.lastVol || 0.62);
   });
 
-  // 更多菜单
+  // Desktop navigation / phone volume
   $('#edgeGrip').addEventListener('click', e => {
-    if (e.pointerType === 'mouse') return;
+    if (!phone.matches && e.pointerType === 'mouse') return;
+    receiver.toggleTimer(false);
     S.drawOpen = !S.drawOpen;
     $('.head').classList.toggle('open', S.drawOpen);
     $('#edgeGrip').setAttribute('aria-expanded', String(S.drawOpen));
@@ -1224,7 +1323,7 @@ function bind() {
   $('#libMore').addEventListener('click', () => loadLibrary(false));
   $('#artistChips').addEventListener('click', (e) => {
     const b = e.target.closest('[data-artist]'); if (!b) return;
-    S.lib.query = b.dataset.artist;
+    S.lib.query = S.lib.query === b.dataset.artist ? '' : b.dataset.artist;
     $('#libSearch').value = S.lib.query;
     loadLibrary(true);
   });

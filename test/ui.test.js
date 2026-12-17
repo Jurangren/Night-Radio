@@ -27,7 +27,7 @@ test('all three panels can expand and restore without a visible heading',()=>{
    return {id,btn};
  });
  const stage={dataset:{}}, cover={setAttribute(){}}, views={classList:{toggle(k,v){views[k]=v;}}};
- const context={S:{focus:'',lyric:[{}]},$$:()=>panels,icon:x=>x,enter(){},syncLyrics(){},matchMedia:()=>({matches:false}),
+ const context={phone:{matches:false},S:{focus:'',lyric:[{}]},$$:()=>panels,icon:x=>x,enter(){},syncLyrics(){},matchMedia:()=>({matches:false}),
    $:(k,p)=>({'.enlarge':p?.btn,'.views':views,'#stage':stage,'#coverBtn':cover})[k]};
  vm.runInNewContext(source.slice(source.indexOf('function focusPanel('),source.indexOf('function updateNav(')),context);
  for (const panel of panels) {
@@ -55,4 +55,29 @@ test('repeated broadcasts retain individual start times and track lengths',()=>{
    assert.match(rendered,/\d\d:\d\d:\d\d<\/time>/);
  }
  assert.equal(context.playTime(undefined),'');
+});
+
+test('mobile stylesheet is versioned in the offline shell and phone controls reuse existing panels',()=>{
+ const href=html.match(/id="phoneStyle"[^>]+href="([^"]+)"/)[1];
+ assert.ok(fs.readFileSync(path.join(base,'pwa/sw.js'),'utf8').includes(`'${href}'`));
+ const phoneCss=fs.readFileSync(path.join(base,'pwa',href.split('?')[0]),'utf8');
+ assert.match(phoneCss,/safe-area-inset-bottom/);
+ const controls=html.match(/<nav[^>]*id="panelNav"[^>]*>([\s\S]*?)<\/nav>/)[1];
+ const ids=[...controls.matchAll(/aria-controls="(\w+)"/g)].map(m=>m[1]);
+ assert.deepEqual(ids,['paneLyrics','paneDj','paneQueue']);
+ for(const id of [...ids,'play','qList','lyricsLines','askForm','drawer']) assert.equal(html.split(`id="${id}"`).length,2);
+});
+
+test('phone panel changes keep the compact receiver, active control and latest conversation in sync',()=>{
+ const vm=require('node:vm');
+ const source=fs.readFileSync(path.join(base,'pwa/app.js'),'utf8');
+ const buttons=['paneLyrics','paneDj','paneQueue'].map(id=>({getAttribute:()=>id,setAttribute(k,v){this[k]=v;}}));
+ const state={focus:'paneDj'},log={scrollHeight:521,scrollTop:0};
+ const context={S:state,receiver:{toggleTimer(){}},closeDrawer(){},$$:()=>buttons,$:()=>log,motion:{matches:true}};
+ vm.runInNewContext(source.slice(source.indexOf('function syncPhonePanel('),source.indexOf('function updateNav(')),context);
+ context.syncPhonePanel();
+ assert.deepEqual(buttons.map(b=>b['aria-expanded']),['false','true','false']);
+ assert.equal(log.scrollTop,521);
+ state.readingHistory=true;log.scrollTop=57;context.syncPhonePanel();assert.equal(log.scrollTop,57);
+ state.focus='';context.syncPhonePanel();assert.ok(buttons.every(b=>b['aria-expanded']==='false'));
 });
