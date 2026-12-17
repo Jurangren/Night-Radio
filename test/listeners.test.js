@@ -53,6 +53,23 @@ test('only audio listeners trigger notes; one message per play and no stale prev
   radio.stop();
 });
 
+test('failed AI commentary stays silent instead of creating a placeholder intro',async()=>{
+  const notes=[],spoken=[],calls=[];let resolveText;
+  const radio=load('radio',{
+    './broadcast-audio':{begin:()=>({bytes:1,dispose(){}}),deliver:async()=>new Promise(()=>{})},
+    './state':{setNowPlaying(){},addPlay:s=>s.id,endPlay(){},addIntro(id,content){notes.push({id,content});return {intro_play_id:id,content};}},
+    './queue':{},'./ncm':{getSongUrl:async()=>'/mock'},'./settings':{get:(k,_,v)=>v},
+    './claude':{introduce:(track,signal)=>{calls.push(track.id);return new Promise(r=>{resolveText=r;});}},
+    './tts':{synthesize:async text=>{spoken.push(text);return '/voice';}},'./resolve':{toSec:Number},
+    './narration':require('../src/narration'), './mix':{buildMix:async()=>songs},
+  });
+  function join(){const res=new EventEmitter();res.writeHead=()=>{};radio.join({},res);return ()=>res.emit('close');}
+  radio.start();await tick();const close=join();assert.equal(calls.length,1);
+  resolveText(null);await tick();await tick();
+  assert.deepEqual(notes,[]);assert.deepEqual(spoken,[]);assert.equal(radio.now().introMessage,null);
+  close();radio.stop();
+});
+
 test('take only top ten hot comment texts, not names, profiles or links',async()=>{
   const raw=Array.from({length:14},(_,i)=>({content:`线索${i} https://example.org`,user:{nickname:'private'}}));
   const music={comment_hot:async({limit,type})=>{assert.equal(limit,10);assert.equal(type,0);return {body:{hotComments:raw}};},song_detail:async()=>({}),song_wiki_summary:async()=>({})};

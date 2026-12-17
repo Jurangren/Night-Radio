@@ -207,15 +207,17 @@ function prepareIntro(slot) {
   if (slot.intro || (slot.note && !speakEnabled())) return;
   const job = slot.introJob = new AbortController();
   const valid = () => E.live && E.listeners > 0 && slot.introJob === job && (E.preview === slot || E.seg === slot);
-  const {name,artist} = slot.item;
   (async()=>{
     if (!slot.note) {
       let note;
       try { note = await claude.introduce(slot.item,AbortSignal.any([job.signal,AbortSignal.timeout(18000)])); }
-      catch { /* use only known facts when unavailable */ }
+      catch { /* AI 点评失败时保持静默，不生成占位串词 */ }
       if (!valid()) return;
-      slot.note = note?.text || `这一段留给${artist || ''}的《${name}》。`;
-      slot.japanese = note?.japanese || [];
+      // Do not turn an unavailable AI commentary into a fake announcement.
+      // A failed/empty result means this song gets no intro or TTS at all.
+      if (!note?.text?.trim()) return;
+      slot.note = note.text.trim();
+      slot.japanese = Array.isArray(note.japanese) ? note.japanese : [];
       publishIntro(slot);
     }
     if (!valid() || !speakEnabled()) return;
