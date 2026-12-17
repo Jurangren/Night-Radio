@@ -229,26 +229,49 @@ function historyItem(row) {
   };
 }
 
-function playTime(ms) {
+function trackLength(item) {
+  return Number(item.duration) || Number(S.covers.get(String(item.id))?.duration) || 0;
+}
+
+function scheduledQueue(st, queue) {
+  if (!st.track) return queue;
+  const current = {...st.track, startedAt:st.startedAt, duration:st.duration || st.track.duration};
+  const rows = [current];
+  // Use the station clock, not the receiver's connection time. Match the radio's
+  // four-minute fallback until the song metadata supplies a better duration.
+  let next = Number(st.startedAt) || NaN;
+  for (const song of queue) {
+    next += Math.round((trackLength(rows.at(-1)) || 240) * 1000);
+    rows.push({...song, estimatedAt:next});
+  }
+  return rows;
+}
+
+function playTime(ms, estimated = false) {
   if (!ms || !Number.isFinite(ms)) return '';
   const date = new Date(ms), now = new Date();
   const clock = date.toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
   const prefix = date.toDateString() === now.toDateString() ? '' : date.toLocaleDateString('zh-CN',{
     year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',month:'2-digit',day:'2-digit',
   }) + ' ';
-  return `<time class="q-start" datetime="${date.toISOString()}" title="开始播放 · ${date.toLocaleString('zh-CN',{hour12:false})}">${icon('clock')}${prefix}${clock}</time>`;
+  const label = estimated ? '预计开始播放' : '开始播放';
+  const full = `${label} · ${date.toLocaleString('zh-CN',{hour12:false})}`;
+  return `<time class="q-start" datetime="${date.toISOString()}" title="${full}" aria-label="${full}">${estimated ? '约 ' : icon('clock')}${prefix}${clock}</time>`;
 }
 
 function rowHtml(item, i, { selected = false, num = null, editable = false } = {}) {
   const url = coverUrl(item);
   const hint = selected ? '正在播出' : '设为下一首';
-  const length = Number(item.duration) || S.covers.get(String(item.id))?.duration;
+  const length = trackLength(item);
+  const start = editable && !selected
+    ? playTime(item.estimatedAt, true) || '<span class="q-start">待开播</span>'
+    : playTime(item.startedAt);
   return `<li ${selected ? 'data-selected="true"' : ''}>
     <button type="button" class="q-row" ${selected ? 'aria-current="true"' : ''} data-qid="${esc(item.id || '')}" title="${hint} · ${esc(item.name || '')}">
       <span class="q-num">${selected ? '<span class="bars"><i></i><i></i><i></i><i></i></span>' : String(num ?? i+1).padStart(2,'0')}</span>
       <span class="q-thumb">${url ? `<img src="${esc(url)}" alt="" loading="lazy">` : '<svg class="ic"><use href="#i-disc"/></svg>'}</span>
       <span class="q-copy"><strong>${esc(item.name || '—')}</strong><small>${item.discovery ? '<span class="discovery">新发现</span>' : ''}${esc(item.artist || '—')}</small></span>
-      <span class="q-timing"><span class="q-duration" title="歌曲时长">${length ? fmt(length) : '–:––'}</span>${playTime(item.startedAt)}</span>
+      <span class="q-timing"><span class="q-duration" title="歌曲时长">${length ? fmt(length) : '–:––'}</span>${start}</span>
     </button>
     ${editable && !selected ? `<button class="jump" data-now="${esc(item.id)}" title="立即切到这首" aria-label="立即切到 ${esc(item.name)}">${icon('skip')}</button>` : ''}
   </li>`;
@@ -260,7 +283,8 @@ function renderQueue() {
   if (!list) return;
   const isHist = S.qtab === 'history';
   const queue = Array.isArray(S.queued) ? S.queued : [];
-  const source = isHist ? S.history : [ ...(st.track ? [{...st.track,startedAt:st.startedAt,duration:st.duration || st.track.duration}] : []), ...queue ];
+  // Schedule before filtering: hidden tracks still occupy airtime.
+  const source = isHist ? S.history : scheduledQueue(st, queue);
   $('#nextTrack').disabled = $('#skip').disabled = !queue.length || changingQueue;
   const hint = st.preloaded === queue[0]?.id && queue.length ? '下一首已就绪' : '点选歌曲，设为下一首';
   if ($('#queueHint').textContent !== hint) $('#queueHint').textContent = hint;
@@ -271,7 +295,7 @@ function renderQueue() {
 
   // 内容签名没变就不重写 DOM（否则每秒轮询会打断滚动与点击）
   const sig = (isHist ? 'h|' : 'q|') + q + '|' + rows.map(({ item, i }) =>
-    [item.id, item.name, item.artist, item.duration, item.startedAt, item.discovery, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
+    [item.id, item.name, item.artist, item.duration, item.startedAt, item.estimatedAt, item.discovery, i === 0 && st.track && !isHist ? 1 : 0, isHist ? '' : i + 1].join('~')
   ).join('|');
   if (sig !== S.queueSig) {
     S.queueSig = sig;
@@ -323,6 +347,7 @@ function ensureCovers(items) {
         const duration = $('.q-duration', row);
         if (meta.duration && duration.textContent === '–:––') duration.textContent = fmt(meta.duration);
       }
+      if (S.queued.some(it => !it.duration && changed.has(String(it.id)))) renderQueue();
       if (ids.length === 60) ensureCovers(items);
     });
 }

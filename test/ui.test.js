@@ -57,6 +57,28 @@ test('repeated broadcasts retain individual start times and track lengths',()=>{
  assert.equal(context.playTime(undefined),'');
 });
 
+test('queue estimates follow broadcast time, not search results or local listening position',()=>{
+ const vm=require('node:vm');
+ const source=fs.readFileSync(path.join(base,'pwa/app.js'),'utf8');
+ const start=new Date(2026,11,17,23,58,0).getTime();
+ const state={track:{id:'live',duration:200},duration:120.5,startedAt:start,position:77};
+ const queued=[{id:'a',name:'First',duration:135},{id:'b',name:'Last',duration:185}];
+ const S={state,queued,qfilter:'',qtab:'queue',history:[],covers:new Map()};
+ const list={},context={S,changingQueue:false,$:id=>id==='#qList'?list:{},ensureCovers(){},icon:()=>'',coverUrl:()=>'',esc:String,fmt:String};
+ vm.runInNewContext(source.slice(source.indexOf('function historyItem('),source.indexOf('function ensureCovers(')),context);
+ const times=()=>[...list.innerHTML.matchAll(/datetime="([^"]+)"/g)].map(m=>Date.parse(m[1])-start);
+ context.renderQueue();
+ assert.deepEqual(times(),[0,120500,255500]);
+ assert.equal(list.innerHTML.match(/>约 /g).length,2);
+ assert.ok(list.innerHTML.includes('00:00:00'));
+ S.qfilter='last';context.renderQueue();assert.deepEqual(times(),[255500]);
+ queued[0].duration=0;context.renderQueue();assert.deepEqual(times(),[360500]);
+ S.covers.set('a',{duration:128});context.renderQueue();assert.deepEqual(times(),[248500]);
+ queued.reverse();context.renderQueue();assert.deepEqual(times(),[120500]);
+ assert.ok(queued.every(item=>!('estimatedAt' in item)));
+ S.state={};context.renderQueue();assert.deepEqual(times(),[]);assert.match(list.innerHTML,/待开播/);
+});
+
 test('mobile stylesheet is versioned in the offline shell and phone controls reuse existing panels',()=>{
  const href=html.match(/id="phoneStyle"[^>]+href="([^"]+)"/)[1];
  assert.ok(fs.readFileSync(path.join(base,'pwa/sw.js'),'utf8').includes(`'${href}'`));
