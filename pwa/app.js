@@ -535,7 +535,16 @@ function applyState(st) {
   // 单调守卫：轮询响应与 WS 推送可能乱序到达，旧快照不允许覆盖新快照
   if (S.state && t && t < S.state.serverTime) return;
   if (S.state && st.station === S.state.station && st.seq <= S.state.seq) return;
-  if (S.state && (S.state.station !== st.station || S.state.cut !== st.cut)) receiver.retune();
+  // A live stream has no seekable timeline. Reconnect on every broadcast
+  // boundary so a slow client drops stale buffered audio and joins at the
+  // server's current song/position. station/cut alone misses automatic turns.
+  const trackChanged = S.state && (
+    S.state.startedAt !== st.startedAt || String(S.state.track?.id || '') !== String(st.track?.id || '')
+  );
+  const broadcastChanged = S.state && (
+    S.state.station !== st.station || S.state.cut !== st.cut
+  );
+  if (trackChanged || broadcastChanged) receiver.retune();
   const introKey = JSON.stringify(st.intro);
   S.state = st;
   if (introKey !== S.introKey) { S.introKey = introKey; receiver.syncIntro(st); }
@@ -1011,13 +1020,17 @@ function updatePosition(st) {
 function bindMedia() {
   const session = navigator.mediaSession;
   if (!session) return;
+  // This is a listener, not the DJ console. Media-session pause/play only
+  // controls this client's connection; never let OS transport buttons alter
+  // the shared station queue or seek a live stream.
   const handlers = {
     play:receiver.connect, pause:receiver.disconnect, stop:receiver.disconnect,
-    previoustrack:()=>editQueue('previous'), nexttrack:()=>editQueue('skip'),
-    seekto:null, seekbackward:null, seekforward:null,
   };
   for (const [action,handler] of Object.entries(handlers)) {
     try { session.setActionHandler(action,handler); } catch { /* optional action */ }
+  }
+  for (const action of ['previoustrack','nexttrack','seekto','seekbackward','seekforward']) {
+    try { session.setActionHandler(action,null); } catch { /* optional action */ }
   }
 }
 

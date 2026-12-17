@@ -122,7 +122,11 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     $('#stage').dataset.playing = String(next === 'on');
     $('#infoBars').hidden = next !== 'on';
   }
-  function connect() {
+  function connect(force = false) {
+    // Keep the Audio element source-free while the receiver is off. Creating
+    // the element is harmless; assigning /api/radio/stream is what consumes
+    // the live audio connection and must happen only after an explicit connect.
+    if (state === 'on' && !force) return;
     prepareVoice();
     const ticket = ++generation;
     clearTimeout(retry);
@@ -130,6 +134,8 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
     level = 0;
     mix();
     change('tuning');
+    // A fresh request starts at the server's current segment and elapsed
+    // position; this is also the resync path after a slow client falls behind.
     stream.src = '/api/radio/stream?t=' + Date.now();
     stream.play().catch(err => {
       if (ticket !== generation || err.name === 'AbortError') return;
@@ -381,5 +387,5 @@ function createReceiver({ $, api, ls, toast, volume, voiceVolume = volume }) {
   return { mix, prepareVoice, toggle, toggleTimer, speak, stopVoice, syncIntro,
     connect() { if (state==='off' || state==='leaving') connect(); },
     disconnect() { if (state!=='off' && state!=='leaving') disconnect(); },
-    retune() { if (state === 'on' || state === 'tuning') connect(); } };
+    retune() { if (state === 'on' || state === 'tuning') connect(true); } };
 }

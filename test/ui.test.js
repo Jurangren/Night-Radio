@@ -41,6 +41,23 @@ test('all three panels can expand and restore without a visible heading',()=>{
  }
 });
 
+test('automatic song boundaries resync the live receiver and media controls stay local',()=>{
+ const app=fs.readFileSync(path.join(base,'pwa/app.js'),'utf8');
+ assert.match(app,/S\.state\.startedAt !== st\.startedAt/);
+ assert.match(app,/String\(S\.state\.track\?\.id \|\| ''\) !== String\(st\.track\?\.id \|\| ''\)/);
+ assert.match(app,/if \(trackChanged \|\| broadcastChanged\) receiver\.retune\(\)/);
+ assert.doesNotMatch(app,/previoustrack:\(\)=>editQueue\('previous'\)/);
+ assert.doesNotMatch(app,/nexttrack:\(\)=>editQueue\('skip'\)/);
+ assert.match(app,/session\.setActionHandler\(action,null\)/);
+});
+
+test('receiver leaves the live stream unrequested until explicitly connected',()=>{
+ const receiver=fs.readFileSync(path.join(base,'pwa/receiver.js'),'utf8');
+ assert.match(receiver,/stream\.preload = 'none'/);
+ assert.match(receiver,/if \(state === 'on' && !force\) return/);
+ assert.match(receiver,/stream\.src = '\/api\/radio\/stream\?t=' \+ Date\.now\(\)/);
+});
+
 test('repeated broadcasts retain individual start times and track lengths',()=>{
  const vm=require('node:vm');
  const source=fs.readFileSync(path.join(base,'pwa/app.js'),'utf8');

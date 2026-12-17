@@ -66,6 +66,25 @@ test('timer fades out the receiver; DJ speech ducks rather than disconnects it',
   assert.equal(media[0].volume,0);assert.equal(media[0].paused,true);
 });
 
+test('retune reconnects an active listener at the next server boundary',async()=>{
+ const elements=new Map(),media=[];
+ const node=()=>{const el=new EventTarget();return Object.assign(el,{dataset:{},setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k];}});};
+ const $=s=>{if(!elements.has(s))elements.set(s,node());return elements.get(s);};
+ class Audio extends EventTarget{
+  constructor(){super();media.push(this);this.paused=true;this.playCount=0;}
+  async play(){this.playCount++;this.paused=false;this.dispatchEvent(new Event('playing'));this.onplaying?.();}
+  pause(){this.paused=true;} load(){} removeAttribute(k){if(k==='src')this.src='';}
+ }
+ const context={Audio,document:node(),AbortController,Date,performance:{now:()=>Date.now()},setInterval:()=>1,clearInterval(){},clearTimeout};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../pwa/receiver'),'utf8'),context);
+ const receiver=context.createReceiver({$,volume:()=>.8,toast(){},ls:{get:(k,d)=>d,set(){}}});
+ receiver.connect(); await Promise.resolve();
+ assert.equal(media.length,1);assert.equal(media[0].playCount,1);assert.match(media[0].src,/^\/api\/radio\/stream\?t=/);
+ receiver.retune(); await Promise.resolve();
+ assert.equal(media[0].playCount,2,'retune must restart the same live stream element');
+ receiver.disconnect();
+});
+
 test('TTS has an independent volume layered on master; music and ducking are unchanged',async()=>{
   let time=0;const timers=new Set(),elements=new Map(),media=[];
   const node=()=>{const el=new EventTarget();return Object.assign(el,{dataset:{},setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k];}});};
